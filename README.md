@@ -57,6 +57,7 @@ Firmware is **not** included; take it from your own device (`/vendor/firmware`).
 | `audio/` | PulseAudio sink, speaker route, real-time priority for the audio threads |
 | `display/` | `pixgiro.c` and its bit-exactness test |
 | `keyboard/` | Stevia layouts with a number row, loaded through `G_RESOURCE_OVERLAYS` |
+| `packages/` | apk `commit_hooks.d` script that puts locally modified package files back after an upgrade (copies live in `/usr/local/share/t220-ajustes`) |
 | `session/` | greetd proxy for phrog's double login, floating windows with the OSK enabled, `pidfd` fallback for GLib on 4.19 |
 | `usb/` | Switches the gadget from NCM to ECM |
 

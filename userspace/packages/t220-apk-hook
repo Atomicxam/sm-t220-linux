@@ -1,0 +1,12 @@
+#!/bin/sh
+# apk pisa los archivos de paquetes al actualizar: después de cada operación se reponen los ajustes de la SM-T220.
+[ "$1" = post-commit ] || exit 0
+B=/usr/local/share/t220-ajustes
+# phoc es un envoltorio: si llegó un binario nuevo, pasa a ser phoc.real
+if [ "$(head -c 4 /usr/bin/phoc | tail -c 3)" = ELF ]; then mv -f /usr/bin/phoc /usr/bin/phoc.real; fi
+cd "$B" || exit 0
+find . -type f | while read -r f; do
+	cmp -s "$f" "/${f#./}" && continue
+	cp -p "$f" "/${f#./}" && logger -t t220-ajustes "repuesto ${f#./}"
+done
+exit 0
