@@ -30,6 +30,7 @@ Everything was developed and tested on **one** tablet (firmware `T220XXSAEYE4`).
 - **USB NCM receives but never transmits.** The downstream `eth_start_xmit()` rejects `skb == NULL`, which is how NCM's timer flushes a partial NTB.
 - **Bluetooth oopses the kernel.** Samsung commented out the bodies of `hci_sock_create()` / `hci_sock_release()`, so BlueZ gets a socket without `sk`. The patch restores the 4.19.191 file.
 - **Audio noise and repeats when seeking.** The MTK PCM driver ignores the `pos` ALSA passes to `copy_user` and keeps its own write index, so every rewind desynchronises it.
+- **Distorted music.** On `hw:0,0` the same driver also rounds every write down to 16 bytes and reports success, dropping up to 3 frames whenever the write is not a multiple of 4 frames. 48 kHz audio is clean, anything resampled from 44.1 kHz gets a phase jump every few tens of ms (426 in 8 s; 0 with patch 0003).
 - **Kernel panic when PulseAudio runs.** The PCM buffer is SRAM without `struct page`; mmapping it corrupts page 0's refcount. MMAP is removed from the PCM flags.
 - **On-screen keyboard never shows.** The panel was exposed as DPI, which Phosh treats as an external monitor, so with any pointer device it entered docked mode. It is now DSI, with a physical size.
 - **Every frame was copied by the CPU.** Buffers are now mapped in the display IOMMU and read directly as BGRX: 19.8 ms → 0.5 ms of driver CPU time per frame.
@@ -45,6 +46,8 @@ Base: [`lowendlibre/kernel_samsung_gta7litewifi`](https://codeberg.org/lowendlib
    [`gta7lite/android_kernel_samsung_mt6765`](https://github.com/gta7lite/android_kernel_samsung_mt6765) (`lineage-22.2`, `90c3c5636a71`).
    Keep the existing `*_build_in_adapter.*` files, then apply `kernel/0002-connectivity-as-modules.patch` with `-p1` inside that directory.
 3. Build `Image.gz modules dtbs` with `kernel/config`.
+
+Apply `kernel/0003-audio-exact-copy.patch` with `-p1` after 0001.
 
 Patch 0001 also contains the compiler fixes from the postmarketOS package.
 Firmware is **not** included; take it from your own device (`/vendor/firmware`).

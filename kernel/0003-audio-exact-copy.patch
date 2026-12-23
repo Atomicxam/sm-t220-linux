@@ -1,0 +1,273 @@
+--- a/sound/soc/mediatek/common_int/mtk-soc-pcm-dl1.c
++++ b/sound/soc/mediatek/common_int/mtk-soc-pcm-dl1.c
+@@ -351,199 +351,18 @@
+ 	return -EINVAL;
+ }
+ 
+-static int mtk_pcm_copy(struct snd_pcm_substream *substream,
+-			int channel,
+-			unsigned long pos,
+-			void __user *buf,
+-			unsigned long bytes)
++static int mtk_pcm_copy(struct snd_pcm_substream *substream, int channel,
++			unsigned long pos, void __user *dst,
++			unsigned long count)
+ {
+-	struct afe_block_t *Afe_Block = NULL;
+-	int copy_size = 0, Afe_WriteIdx_tmp;
+-	unsigned long flags;
+-	/* struct snd_pcm_runtime *runtime = substream->runtime; */
+-	char *data_w_ptr = (char *)buf;
+-
+-	/* get total bytes to copy */
+-	unsigned long count = bytes;
+-
+-#ifdef DL1_DEBUG_LOG
+-		pr_debug("%s(), pos = %lu, count = %lu\n",
+-			 _func__,
+-			 pos,
+-			 count);
+-#endif
+-
+-	/* check which memif nned to be write */
+-	Afe_Block = &pMemControl->rBlock;
+-#ifdef DL1_DEBUG_LOG
+-	pr_debug(
+-		"AudDrv_write WriteIdx=0x%x, ReadIdx=0x%x, DataRemained=0x%x\n",
+-		Afe_Block->u4WriteIdx, Afe_Block->u4DMAReadIdx,
+-		Afe_Block->u4DataRemained);
+-#endif
+-
+-	if (Afe_Block->u4BufferSize == 0) {
+-		pr_err("AudDrv_write: u4BufferSize=0 Error");
+-		return 0;
+-	}
+-
+-	AudDrv_checkDLISRStatus();
+-
+-	spin_lock_irqsave(&auddrv_DLCtl_lock, flags);
+-	copy_size = Afe_Block->u4BufferSize -
+-		    Afe_Block->u4DataRemained; /* free space of the buffer */
+-	spin_unlock_irqrestore(&auddrv_DLCtl_lock, flags);
+-	if (count <= copy_size) {
+-		if (copy_size < 0)
+-			copy_size = 0;
+-		else
+-			copy_size = count;
+-	}
+-
+-	copy_size = word_size_align(copy_size);
+-#ifdef DL1_DEBUG_LOG
+-	pr_debug("copy_size=0x%x, count=0x%x\n", copy_size,
+-		       (unsigned int)count);
+-#endif
+-	if (copy_size != 0) {
+-		spin_lock_irqsave(&auddrv_DLCtl_lock, flags);
+-		Afe_WriteIdx_tmp = Afe_Block->u4WriteIdx;
+-		spin_unlock_irqrestore(&auddrv_DLCtl_lock, flags);
+-
+-		/* copy once */
+-		if (Afe_WriteIdx_tmp + copy_size < Afe_Block->u4BufferSize) {
+-
+-			if (!access_ok(VERIFY_READ, data_w_ptr, copy_size)) {
+-#if defined(DL1_DEBUG_LOG)
+-				pr_debug(
+-					"AudDrv_write 0ptr invalid data_w_ptr=%p, size=%d u4BufferSize=%d, u4DataRemained=%d",
+-					data_w_ptr, copy_size,
+-					Afe_Block->u4BufferSize,
+-					Afe_Block->u4DataRemained);
+-#endif
+-			} else {
+-#ifdef DL1_DEBUG_LOG
+-				pr_debug(
+-					"memcpy VirtBufAddr+Afe_WriteIdx= %p,data_w_ptr = %p copy_size = 0x%x\n",
+-					Afe_Block->pucVirtBufAddr +
+-						Afe_WriteIdx_tmp,
+-					data_w_ptr, copy_size);
+-#endif
+-				if (copy_from_user((Afe_Block->pucVirtBufAddr +
+-						    Afe_WriteIdx_tmp),
+-						   data_w_ptr, copy_size)) {
+-#if defined(DL1_DEBUG_LOG)
+-					pr_debug(
+-						"AudDrv_write Fail copy from user\n");
+-#endif
+-					return -1;
+-				}
+-			}
+-
+-			spin_lock_irqsave(&auddrv_DLCtl_lock, flags);
+-			Afe_Block->u4DataRemained += copy_size;
+-			Afe_Block->u4WriteIdx = Afe_WriteIdx_tmp + copy_size;
+-			Afe_Block->u4WriteIdx %= Afe_Block->u4BufferSize;
+-			spin_unlock_irqrestore(&auddrv_DLCtl_lock, flags);
+-			data_w_ptr += copy_size;
+-			count -= copy_size;
+-#ifdef DL1_DEBUG_LOG
+-			pr_debug(
+-				"AudDrv_write finish1, copy:%x, WriteIdx:%x,ReadIdx=%x,Remained:%x, count=%d \r\n",
+-				copy_size, Afe_Block->u4WriteIdx,
+-				Afe_Block->u4DMAReadIdx,
+-				Afe_Block->u4DataRemained, (int)count);
+-#endif
+-		} else {
+-			/* copy twice */
+-			kal_uint32 size_1 = 0, size_2 = 0;
+-
+-			size_1 = word_size_align(
+-				(Afe_Block->u4BufferSize - Afe_WriteIdx_tmp));
+-			size_2 = word_size_align((copy_size - size_1));
+-#ifdef DL1_DEBUG_LOG
+-			pr_debug("size_1=0x%x, size_2=0x%x\n", size_1,
+-				       size_2);
+-#endif
+-			if (!access_ok(VERIFY_READ, data_w_ptr, size_1)) {
+-				pr_err("AudDrv_write 1ptr invalid data_w_ptr=%p, size_1=%d u4BufferSize=%d, u4DataRemained=%d",
+-				       data_w_ptr, size_1,
+-				       Afe_Block->u4BufferSize,
+-				       Afe_Block->u4DataRemained);
+-			} else {
+-#ifdef DL1_DEBUG_LOG
+-				pr_debug(
+-					"mcmcpy Afe_Block->pucVirtBufAddr+Afe_WriteIdx= %p data_w_ptr = %p size_1 = %x\n",
+-					Afe_Block->pucVirtBufAddr +
+-						Afe_WriteIdx_tmp,
+-					data_w_ptr, size_1);
+-#endif
+-				if ((copy_from_user((Afe_Block->pucVirtBufAddr +
+-						     Afe_WriteIdx_tmp),
+-						    data_w_ptr,
+-						    (unsigned int)size_1))) {
+-#if defined(DL1_DEBUG_LOG)
+-					pr_debug(
+-						"AudDrv_write Fail 1 copy from user");
+-#endif
+-					return -1;
+-				}
+-			}
+-			spin_lock_irqsave(&auddrv_DLCtl_lock, flags);
+-			Afe_Block->u4DataRemained += size_1;
+-			Afe_Block->u4WriteIdx = Afe_WriteIdx_tmp + size_1;
+-			Afe_Block->u4WriteIdx %= Afe_Block->u4BufferSize;
+-			Afe_WriteIdx_tmp = Afe_Block->u4WriteIdx;
+-			spin_unlock_irqrestore(&auddrv_DLCtl_lock, flags);
+-
+-			if (!access_ok(VERIFY_READ, data_w_ptr + size_1,
+-				       size_2)) {
+-#if defined(DL1_DEBUG_LOG)
+-				pr_debug(
+-					"AudDrv_write 2ptr invalid data_w_ptr=%p, size_1=%d, size_2=%d u4BufferSize=%d, u4DataRemained=%d",
+-					data_w_ptr, size_1, size_2,
+-					Afe_Block->u4BufferSize,
+-					Afe_Block->u4DataRemained);
+-#endif
+-			} else {
+-#ifdef DL1_DEBUG_LOG
+-				pr_debug(
+-					"mcmcpy VirtBufAddr+Afe_WriteIdx= %p,data_w_ptr+size_1 = %p size_2 = %x\n",
+-					Afe_Block->pucVirtBufAddr +
+-						Afe_WriteIdx_tmp,
+-					data_w_ptr + size_1,
+-					(unsigned int)size_2);
+-#endif
+-				if ((copy_from_user((Afe_Block->pucVirtBufAddr +
+-						     Afe_WriteIdx_tmp),
+-						    (data_w_ptr + size_1),
+-						    size_2))) {
+-#if defined(DL1_DEBUG_LOG)
+-					pr_debug(
+-						"AudDrv_write Fail 2  copy from user");
+-#endif
+-					return -1;
+-				}
+-			}
+-			spin_lock_irqsave(&auddrv_DLCtl_lock, flags);
+-
+-			Afe_Block->u4DataRemained += size_2;
+-			Afe_Block->u4WriteIdx = Afe_WriteIdx_tmp + size_2;
+-			Afe_Block->u4WriteIdx %= Afe_Block->u4BufferSize;
+-			spin_unlock_irqrestore(&auddrv_DLCtl_lock, flags);
+-			count -= copy_size;
+-			data_w_ptr += copy_size;
+-#ifdef DL1_DEBUG_LOG
+-
+-			pr_debug(
+-				"AudDrv_write finish2, copy size:%x, WriteIdx:%x,ReadIdx=%x DataRemained:%x \r\n",
+-				copy_size, Afe_Block->u4WriteIdx,
+-				Afe_Block->u4DMAReadIdx,
+-				Afe_Block->u4DataRemained);
+-#endif
+-		}
+-	}
+-	return 0;
++	/*
++	 * The vendor copy rounded every write down to 16 bytes and returned
++	 * success, so up to 3 frames were lost each time the application did
++	 * not write a multiple of 4 frames (anything resampled from 44.1 kHz):
++	 * a phase jump about every 20 ms. It also ignored pos.
++	 */
++	return mtk_memblk_copy(substream, channel, pos, dst, count,
++			       pMemControl, Soc_Aud_Digital_Block_MEM_DL1);
+ }
+ 
+ static int mtk_pcm_silence(struct snd_pcm_substream *substream,
+@@ -551,10 +370,11 @@
+ 			   unsigned long pos,
+ 			   unsigned long bytes)
+ {
+-#if defined(DL1_DEBUG_LOG)
+-	pr_debug("%s\n", __func__);
+-#endif
+-	return 0; /* do nothing */
++	struct afe_block_t *blk = &pMemControl->rBlock;
++
++	if (blk->pucVirtBufAddr && pos + bytes <= blk->u4BufferSize)
++		memset_io(blk->pucVirtBufAddr + pos, 0, bytes);
++	return 0;
+ }
+ 
+ static void *dummy_page[2];
+--- a/sound/soc/mediatek/common_int/mtk-soc-afe-control.c
++++ b/sound/soc/mediatek/common_int/mtk-soc-afe-control.c
+@@ -4556,6 +4556,32 @@
+ 	}
+ }
+ 
++/*
++ * The audio SRAM is device memory: no unaligned accesses. Go through a small
++ * buffer and write whole 32-bit words, which is always possible because a
++ * stereo frame is a multiple of 4 bytes.
++ */
++static int dl_sram_copy(void *to, const void __user *from, unsigned long count)
++{
++	u32 tmp[64];
++
++	while (count) {
++		unsigned long n = min_t(unsigned long, count, sizeof(tmp));
++
++		if (copy_from_user(tmp, from, n))
++			return -EFAULT;
++		if (IS_ALIGNED((unsigned long)to | n, 4))
++			__iowrite32_copy((void __iomem *)to, tmp, n / 4);
++		else
++			memcpy_toio((void __iomem *)to, tmp, n);
++		to += n;
++		from += n;
++		count -= n;
++	}
++	wmb(); /* data visible before the hardware pointer advances */
++	return 0;
++}
++
+ static int mtk_mem_dlblk_copy(struct snd_pcm_substream *substream, int channel,
+ 			      unsigned long pos, void __user *dst,
+ 			      unsigned long count,
+@@ -4582,7 +4608,7 @@
+ 	if (mem_blk == Soc_Aud_Digital_Block_MEM_DL1)
+ 		AudDrv_checkDLISRStatus();
+ 
+-	if (copy_from_user(Afe_Block->pucVirtBufAddr + pos, dst, count)) {
++	if (dl_sram_copy(Afe_Block->pucVirtBufAddr + pos, dst, count)) {
+ 		pr_warn_ratelimited("[AudioWarn] Fail copy from user\n");
+ 		return -EFAULT;
+ 	}
