@@ -1,0 +1,150 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Brújula para la SM-T220: lee net.hadess.SensorProxy.Compass (t220-sensorproxy)."""
+import math
+import gi
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+gi.require_version("PangoCairo", "1.0")
+from gi.repository import Adw, Gio, GLib, Gtk, Pango, PangoCairo
+
+NAME, PATH, IFACE = ("net.hadess.SensorProxy", "/net/hadess/SensorProxy/Compass",
+                     "net.hadess.SensorProxy.Compass")
+# grados que suma la pantalla girada (el sensor mide el borde superior en vertical)
+TURN = {"right-up": 90, "left-up": -90, "bottom-up": 180}
+CARD = ["N", "NE", "E", "SE", "S", "SO", "O", "NO"]
+FULL = ["Norte", "Noreste", "Este", "Sureste", "Sur", "Suroeste", "Oeste", "Noroeste"]
+
+
+class Win(Adw.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title="Brújula", default_width=420, default_height=560)
+        self.shown = self.target = 0.0
+        self.have = False
+        view = Adw.ToolbarView()
+        view.add_top_bar(Adw.HeaderBar())
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
+                      margin_top=6, margin_bottom=18, margin_start=12, margin_end=12)
+        self.banner = Adw.Banner(title="Gira la tablet en forma de 8 para calibrarla")
+        self.dial = Gtk.DrawingArea(hexpand=True, vexpand=True)
+        self.dial.set_draw_func(self.draw)
+        self.big = Gtk.Label(label="—", css_classes=["title-1", "numeric"])
+        self.sub = Gtk.Label(label="Esperando al sensor…", css_classes=["dim-label"])
+        for w in (self.banner, self.dial, self.big, self.sub):
+            box.append(w)
+        view.set_content(box)
+        self.set_content(view)
+        self.proxy = None
+        Gio.DBusProxy.new_for_bus(Gio.BusType.SYSTEM, Gio.DBusProxyFlags.NONE, None,
+                                  NAME, PATH, IFACE, None, self.ready)
+        self.connect("close-request", self.closing)
+
+    def ready(self, _src, res):
+        try:
+            self.proxy = Gio.DBusProxy.new_for_bus_finish(res)
+            self.proxy.call_sync("ClaimCompass", None, Gio.DBusCallFlags.NONE, 5000, None)
+        except GLib.Error as e:
+            self.sub.set_label("No encuentro el sensor: " + e.message)
+            return
+        self.main = Gio.DBusProxy.new_for_bus_sync(
+            Gio.BusType.SYSTEM, Gio.DBusProxyFlags.NONE, None, NAME,
+            "/net/hadess/SensorProxy", "net.hadess.SensorProxy", None)
+        self.proxy.connect("g-properties-changed", lambda *_: self.update())
+        self.main.connect("g-properties-changed", lambda *_: self.update())
+        self.dial.add_tick_callback(self.tick)
+        self.update()
+
+    def get(self, prop):
+        v = self.proxy.get_cached_property(prop)
+        return v.unpack() if v else None
+
+    def update(self):
+        h = self.get("CompassHeading")
+        self.banner.set_revealed(not self.get("Calibrated"))
+        if h is None or h < 0:
+            return
+        o = self.main.get_cached_property("AccelerometerOrientation")
+        if o and self.get_width() > 0 and self.wide():
+            h += TURN.get(o.unpack(), 0)
+        h %= 360
+        if not self.have:
+            self.shown, self.have = h, True
+        self.target = h
+
+    def wide(self):
+        # solo si la pantalla de verdad giro (con la rotacion bloqueada no lo hace)
+        o = self.main.get_cached_property("AccelerometerOrientation").unpack()
+        m = self.get_display().get_monitors().get_item(0)
+        g = m.get_geometry()
+        return o == "bottom-up" or g.width > g.height
+
+    def tick(self, *_):
+        d = (self.target - self.shown + 180) % 360 - 180
+        if self.have and abs(d) > 0.1:
+            self.shown = (self.shown + d * 0.18) % 360
+            self.dial.queue_draw()
+            i = int((self.shown + 22.5) // 45) % 8
+            self.big.set_label(f"{round(self.shown) % 360}°  {CARD[i]}")
+            self.sub.set_label(FULL[i])
+        return True
+
+    def closing(self, *_):
+        if self.proxy:
+            p, self.proxy = self.proxy, None
+            try:
+                p.call_sync("ReleaseCompass", None, Gio.DBusCallFlags.NONE, 2000, None)
+            except GLib.Error:
+                pass
+        return False
+
+    def draw(self, area, cr, w, h):
+        fg = area.get_color()
+        r = min(w, h) / 2 - 14
+        cr.translate(w / 2, h / 2 + 6)
+        ink = lambda a=1.0: cr.set_source_rgba(fg.red, fg.green, fg.blue, a)
+        ink(0.07); cr.arc(0, 0, r, 0, 2 * math.pi); cr.fill()
+        # marca fija: hacia donde apunta la tablet
+        cr.set_source_rgb(0.88, 0.11, 0.14)
+        cr.move_to(0, -r + 4); cr.line_to(-10, -r - 13); cr.line_to(10, -r - 13)
+        cr.close_path(); cr.fill()
+        cr.rotate(-math.radians(self.shown))
+        for a in range(0, 360, 5):
+            cr.save(); cr.rotate(math.radians(a))
+            major = a % 30 == 0
+            ink(0.9 if major else 0.35); cr.set_line_width(3 if major else 1.5)
+            cr.move_to(0, -r + 6); cr.line_to(0, -r + (22 if major else 14)); cr.stroke()
+            if major:
+                self.text(cr, str(a), r * 0.055, -r + 24, 0.6, ink)
+            if a % 90 == 0:
+                if a == 0:
+                    cr.set_source_rgb(0.88, 0.11, 0.14)
+                    self.text(cr, "N", r * 0.15, -r * 0.74, None, ink)
+                else:
+                    self.text(cr, CARD[a // 45], r * 0.13, -r * 0.74, 1, ink)
+            cr.restore()
+        n = r * 0.42
+        cr.set_source_rgb(0.88, 0.11, 0.14)
+        cr.move_to(0, -n); cr.line_to(-n * .17, 0); cr.line_to(n * .17, 0); cr.close_path(); cr.fill()
+        ink(0.45)
+        cr.move_to(0, n); cr.line_to(-n * .17, 0); cr.line_to(n * .17, 0); cr.close_path(); cr.fill()
+
+    def text(self, cr, s, size, y, alpha, ink):
+        lay = PangoCairo.create_layout(cr)
+        f = Pango.FontDescription("Sans Bold")
+        f.set_absolute_size(max(9, size) * 1.3 * Pango.SCALE)
+        lay.set_font_description(f); lay.set_text(s, -1)
+        tw, _ = lay.get_pixel_size()
+        if alpha is not None:
+            ink(alpha)
+        cr.move_to(-tw / 2, y); PangoCairo.show_layout(cr, lay)
+
+
+class App(Adw.Application):
+    def __init__(self):
+        super().__init__(application_id="io.github.atomicxam.Brujula")
+
+    def do_activate(self):
+        (self.get_active_window() or Win(self)).present()
+
+
+App().run()

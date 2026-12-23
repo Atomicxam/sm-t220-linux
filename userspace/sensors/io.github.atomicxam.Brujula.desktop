@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Brújula
+Comment=Dirección según el magnetómetro
+Exec=/usr/local/bin/t220-brujula
+Icon=io.github.atomicxam.Brujula
+Categories=Utility;GTK;
+X-Purism-FormFactor=Workstation;Mobile;
+StartupNotify=true

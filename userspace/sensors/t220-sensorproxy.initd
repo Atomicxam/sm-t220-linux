@@ -1,0 +1,24 @@
+#!/sbin/openrc-run
+# Arranca el SCP (coprocesador de sensores) y el puente net.hadess.SensorProxy.
+name="t220-sensorproxy"
+description="Sensores de la SM-T220 para Phosh"
+command=/usr/local/libexec/t220-sensorproxy
+command_background=true
+pidfile=/run/t220-sensorproxy.pid
+error_log=/var/log/t220-sensorproxy.log
+output_log=/var/log/t220-sensorproxy.log
+
+depend() {
+	need dbus
+	before greetd
+	after localmount
+}
+
+start_pre() {
+	L=/sys/kernel/scp_fwload/load
+	[ -e /dev/m_acc_misc ] || return 1
+	if [ -e $L ] && [ "$(cat /sys/class/misc/scp/scp_A_status 2>/dev/null)" != "SCP A is ready" ]; then
+		echo 1 > $L || { eerror "el SCP no arranco"; return 1; }
+	fi
+	return 0
+}

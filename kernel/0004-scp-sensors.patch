@@ -1,0 +1,923 @@
+--- a/drivers/misc/mediatek/scp/cm4/Makefile
++++ b/drivers/misc/mediatek/scp/cm4/Makefile
+@@ -4,6 +4,7 @@
+ obj-$(CONFIG_MTK_TINYSYS_SCP_SUPPORT) += scp.o
+ scp-$(CONFIG_MTK_TINYSYS_SCP_SUPPORT) += scp_feature_table.o scp_awake.o
+ scp-$(CONFIG_MTK_TINYSYS_SCP_SUPPORT) += scp_dvfs.o
++scp-$(CONFIG_MTK_TINYSYS_SCP_SUPPORT) += scp_fwload.o
+ 
+ scp-$(CONFIG_MTK_TINYSYS_SCP_SUPPORT) += $(SCP_VERSION_PATH)/scp_helper.o
+ scp-$(CONFIG_MTK_TINYSYS_SCP_SUPPORT) += $(SCP_VERSION_PATH)/scp_excep.o
+@@ -32,6 +33,7 @@
+ CFLAGS_scp_irq.o += -DDEBUG
+ CFLAGS_scp_dvfs.o += -DDEBUG
+ CFLAGS_scp_scpctl.o += -DDEBUG
++CFLAGS_scp_fwload.o += -DDEBUG
+ #endif
+ 
+ ccflags-$(CONFIG_MTK_PMIC_CHIP_MT6335)+= -I$(srctree)/drivers/misc/mediatek/pmic/include/mt6335
+--- a/drivers/misc/mediatek/scp/cm4/scp_fwload.c
++++ b/drivers/misc/mediatek/scp/cm4/scp_fwload.c
+@@ -0,0 +1,847 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * scp_fwload.c - arranque del coprocesador SCP (CM4) cuando el bootloader no lo hizo.
++ *
++ * En la SM-T220, arrancando Linux desde la partición recovery, LK no carga el
++ * firmware del SCP y deja el nodo scp@10500000 del árbol de dispositivos sin
++ * habilitar, así que scp_device_probe() ni siquiera corre y scp_init() termina en
++ * "[SCP] scp disabled!!". Sin SCP no hay acelerómetro, luz ni brújula: cuelgan de él.
++ *
++ * Este archivo hace, desde el kernel, lo mismo que hace LK:
++ *   1. early_initcall: habilita el nodo del árbol para que el driver normal de MTK
++ *      mapee registros, memoria reservada e IRQ.
++ *   2. Freno en reset_scp(): no suelta el reset del SCP mientras no haya firmware.
++ *   3. Disparador en /sys/kernel/scp_fwload/load: pide el firmware con
++ *      request_firmware(), reserva DRAM accesible por el SCP, copia el loader a la
++ *      TCM, arma scp_region_info en TCM+0x400 y suelta el reset.
++ *
++ * Todo lo que puede fallar pasa en contexto de proceso desde sysfs y devuelve error:
++ * nunca debe colgar el arranque.
++ *
++ * Copyright (c) 2026 Corvis / Atomicxam
++ */
++
++#define pr_fmt(fmt) "[SCP] fwload: " fmt
++
++#include <stdarg.h>
++
++#include <asm/barrier.h>
++#include <linux/delay.h>
++#include <linux/dma-mapping.h>
++#include <linux/firmware.h>
++#include <linux/init.h>
++#include <linux/io.h>
++#include <linux/kernel.h>
++#include <linux/kobject.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/slab.h>
++#include <linux/string.h>
++#include <linux/sysfs.h>
++
++#include "scp_ipi.h"
++#include "scp_helper.h"
++#include "scp_feature_define.h"
++
++#if ENABLE_SCP_EMI_PROTECTION
++#ifdef CONFIG_MTK_EMI_LEGACY
++#include <mt_emi_api.h>
++#endif
++#endif
++
++/* ------------------------------------------------------------------ */
++/* Formato de la imagen MTK (partición scp1)                           */
++/* ------------------------------------------------------------------ */
++
++#define MTK_IMG_MAGIC		0x58881688u
++#define MTK_IMG_MAGIC2		0x58891689u
++#define MTK_IMG_NAME_LEN	32
++
++struct mtk_img_hdr {
++	__le32 magic;
++	__le32 dsize;
++	char   name[MTK_IMG_NAME_LEN];
++	__le32 pad0;
++	__le32 pad1;
++	__le32 magic2;
++	__le32 hdr_size;
++	__le32 unk0;
++	__le32 type;
++	__le32 unk1;
++	__le32 align;
++} __packed;
++
++#define SCP_LOADER_NAME		"tinysys-loader-CM4_A"
++#define SCP_FIRMWARE_NAME	"tinysys-scp-CM4_A"
++#define SCP_DRAM_NAME		"tinysys-scp-CM4_A_dram"
++
++/*
++ * El loader copia el firmware desde DRAM a TCM+SCP_RTOS_START. LK calcula el tamaño
++ * a copiar como (sram_size - SCP_RTOS_START - SCP_TCM_TAIL), verificado contra un log
++ * UART de LK en MT6765: 0x40000 - 0x800 - 0x4000 = 0x3b800 = 243712 bytes.
++ */
++#define SCP_TCM_TAIL_DEFAULT	0x4000u
++
++/* Desplazamiento fijo loader->firmware, tanto en DRAM como en la TCM. */
++#define SCP_FW_DRAM_OFFSET	SCP_RTOS_START
++
++/* LK pone ap_dram_start 512 KiB mas arriba que el loader. */
++#define SCP_DRAM_L1C_OFFSET	0x80000u
++
++/* Sin soporte L1C: es lo que pone LK ("[SCP] no l1c support"). */
++#define SCP_NO_L1C		0xffffffffu
++
++/* La region remapeada del SCP esta fija en 0x4000_0000 - 0x8FFF_FFFF. */
++#define SCP_DRAM_MIN		0x40000000ull
++#define SCP_DRAM_MAX		0x90000000ull
++
++/* El loader solo remapea el nibble alto: todo debe caber en una ventana de 256 MiB. */
++#define SCP_WINDOW_SHIFT	28
++
++#define SCP_ALLOC_TRIES		32
++
++/* Reserva hecha al arrancar: despues la DRAM contigua bajo 0x90000000 se agota. */
++#define SCP_BUF_PREALLOC	0xa0000u
++
++/* ------------------------------------------------------------------ */
++/* Parametros                                                          */
++/* ------------------------------------------------------------------ */
++
++static bool fwload_dt = true;
++module_param(fwload_dt, bool, 0444);
++MODULE_PARM_DESC(fwload_dt,
++	"Habilitar el nodo scp del arbol de dispositivos si LK lo dejo deshabilitado");
++
++static char *fwload_name = "mediatek/mt6765/scp.img";
++module_param(fwload_name, charp, 0644);
++MODULE_PARM_DESC(fwload_name,
++	"Ruta del firmware bajo /lib/firmware (volcado integro de la particion scp1)");
++
++static unsigned int fwload_fwsize;
++module_param(fwload_fwsize, uint, 0644);
++MODULE_PARM_DESC(fwload_fwsize,
++	"Forzar ap_firmware_size (0 = calcularlo como LK)");
++
++static unsigned int fwload_tcm_tail = SCP_TCM_TAIL_DEFAULT;
++module_param(fwload_tcm_tail, uint, 0644);
++MODULE_PARM_DESC(fwload_tcm_tail,
++	"Bytes del final de la TCM que LK no usa para el firmware");
++
++static int fwload_mpu_region = -1;
++module_param(fwload_mpu_region, int, 0644);
++MODULE_PARM_DESC(fwload_mpu_region,
++	"Id de region EMI MPU para el buffer del firmware (-1 = no tocar la EMI MPU)");
++
++static bool fwload_dram = true;
++module_param(fwload_dram, bool, 0644);
++MODULE_PARM_DESC(fwload_dram,
++	"Cargar tinysys-scp-CM4_A_dram en ap_dram_start (SCP 0x80000)");
++
++static unsigned int fwload_dram_size = 0xffffffffu;	/* con 0x6a28 el SCP se cuelga: LK tambien usa "sin l1c" */
++module_param(fwload_dram_size, uint, 0644);
++MODULE_PARM_DESC(fwload_dram_size,
++	"Forzar ap_dram_size (0 = tamanio de la seccion, 0xffffffff = declarar sin l1c)");
++
++static int fwload_l1c = -1;
++module_param(fwload_l1c, int, 0644);
++MODULE_PARM_DESC(fwload_l1c,
++	"Il1c_con/Dl1c_con: -1 plantilla del loader, -2 calculado ((tam>>12)+1)<<8, 0 forzar 0, >0 valor literal");
++
++static unsigned int fwload_ready_ms = 3000;
++module_param(fwload_ready_ms, uint, 0644);
++MODULE_PARM_DESC(fwload_ready_ms,
++	"Milisegundos de espera a que el SCP avise que esta listo");
++
++/* ------------------------------------------------------------------ */
++/* Estado                                                              */
++/* ------------------------------------------------------------------ */
++
++extern unsigned int scp_enable[SCP_CORE_TOTAL];
++extern unsigned int mpu_region_id;
++
++/* lo guarda scp_device_probe(), ver el parche de scp_helper.c */
++struct platform_device *scp_fwload_pdev;
++EXPORT_SYMBOL_GPL(scp_fwload_pdev);
++
++static DEFINE_MUTEX(fwload_lock);
++
++static bool		fwload_no_lk;		/* LK dejo el nodo deshabilitado */
++static bool		fwload_done;		/* firmware ya cargado por nosotros */
++static void		*fwload_buf_virt;	/* buffer DRAM (coherente) */
++static dma_addr_t	fwload_buf_dma;
++static size_t		fwload_buf_size;
++static char		fwload_msg[256] = "sin disparar";
++
++static void fwload_set_msg(const char *fmt, ...)
++{
++	va_list args;
++
++	va_start(args, fmt);
++	vsnprintf(fwload_msg, sizeof(fwload_msg), fmt, args);
++	va_end(args);
++}
++
++/* ------------------------------------------------------------------ */
++/* 1. Arreglo del arbol de dispositivos                                */
++/* ------------------------------------------------------------------ */
++
++static int __init fwload_set_string_prop(struct device_node *np,
++					 const char *name, const char *value)
++{
++	struct property *prop;
++
++	prop = kzalloc(sizeof(*prop), GFP_KERNEL);
++	if (!prop)
++		return -ENOMEM;
++
++	prop->name = kstrdup(name, GFP_KERNEL);
++	prop->value = kstrdup(value, GFP_KERNEL);
++	prop->length = strlen(value) + 1;
++
++	if (!prop->name || !prop->value) {
++		kfree(prop->name);
++		kfree(prop->value);
++		kfree(prop);
++		return -ENOMEM;
++	}
++
++	return of_update_property(np, prop);
++}
++
++/*
++ * Corre antes de of_platform_default_populate_init() (arch_initcall_sync), asi que
++ * todavia estamos a tiempo de que el platform_device se cree.
++ */
++static int __init scp_fwload_dt_fixup(void)
++{
++	struct device_node *np;
++	const char *core_status = NULL;
++	int ret;
++
++	if (!fwload_dt)
++		return 0;
++
++	np = of_find_compatible_node(NULL, NULL, "mediatek,scp");
++	if (!np) {
++		pr_notice("no hay nodo \"mediatek,scp\" en el arbol vivo; nada que hacer\n");
++		return 0;
++	}
++
++	if (!of_device_is_available(np)) {
++		ret = fwload_set_string_prop(np, "status", "okay");
++		fwload_no_lk = true;
++		pr_notice("nodo %pOF estaba deshabilitado, status=okay (%d)\n", np, ret);
++	}
++
++	if (of_property_read_string(np, "core_1", &core_status) ||
++	    strcmp(core_status, "enable") != 0) {
++		ret = fwload_set_string_prop(np, "core_1", "enable");
++		pr_notice("core_1 no era \"enable\", corregido (%d)\n", ret);
++	}
++
++	of_node_put(np);
++	return 0;
++}
++early_initcall(scp_fwload_dt_fixup);
++
++/* ------------------------------------------------------------------ */
++/* 2. Freno del reset                                                  */
++/* ------------------------------------------------------------------ */
++
++/*
++ * Devuelve true si LK dejo un scp_region_info verosimil en la TCM, es decir si el
++ * SCP ya fue cargado por el bootloader. En un arranque Android normal esto es cierto
++ * y el comportamiento del driver no cambia en nada.
++ */
++static bool scp_fwload_lk_loaded(void)
++{
++	struct scp_region_info_st info;
++
++	if (fwload_no_lk || !scpreg.sram)
++		return false;
++
++	memcpy_from_scp(&info, (void __iomem *)((char __iomem *)scpreg.sram +
++			SCP_REGION_INFO_OFFSET), sizeof(info));
++
++	if (!info.ap_loader_start)
++		return false;
++	if (!info.ap_loader_size || info.ap_loader_size > 0x1000)
++		return false;
++	if (info.ap_firmware_start != info.ap_loader_start + SCP_FW_DRAM_OFFSET)
++		return false;
++
++	return true;
++}
++
++/*
++ * La llama reset_scp() antes de soltar el reset. Si devuelve false el SCP se queda
++ * parado en vez de ejecutar basura desde una TCM vacia.
++ */
++bool scp_fwload_boot_allowed(void)
++{
++	static int cached = -1;
++
++	if (fwload_done)
++		return true;
++
++	if (cached < 0)
++		cached = scp_fwload_lk_loaded() ? 1 : 0;
++
++	if (!cached)
++		pr_notice("SCP en reset, esperando disparador: echo 1 > /sys/kernel/scp_fwload/load\n");
++
++	return cached == 1;
++}
++EXPORT_SYMBOL_GPL(scp_fwload_boot_allowed);
++
++/*
++ * La llama scp_init() antes del primer acceso a la TCM. Solo actua si LK no cargo el
++ * SCP: scp_enable_sram() apaga los bloques por un instante, y con el SCP vivo eso
++ * borraria su memoria. Deja region_info en cero para que scp_recovery_init() no
++ * mapee direcciones al azar.
++ */
++void scp_fwload_prepare_sram(void)
++{
++	if (!fwload_no_lk)
++		return;
++
++	pr_notice("LK no cargo el SCP: enciendo su SRAM y la limpio\n");
++	writel(0, scpreg.cfg);			/* en reset */
++	dsb(SY);
++	scp_enable_sram();
++	dsb(SY);
++	memset_io((void __iomem *)scpreg.sram, 0, scpreg.scp_tcmsize);
++	dsb(SY);
++	pr_notice("SRAM lista (0x%x bytes)\n", scpreg.scp_tcmsize);
++}
++
++/* ------------------------------------------------------------------ */
++/* 3. Carga                                                            */
++/* ------------------------------------------------------------------ */
++
++struct fwload_section {
++	const u8 *data;
++	u32 size;
++};
++
++static int fwload_find_sections(const struct firmware *fw,
++				struct fwload_section *loader,
++				struct fwload_section *image,
++				struct fwload_section *dram)
++{
++	size_t off = 0;
++	int found = 0;
++
++	memset(loader, 0, sizeof(*loader));
++	memset(image, 0, sizeof(*image));
++	memset(dram, 0, sizeof(*dram));
++
++	while (off + sizeof(struct mtk_img_hdr) <= fw->size) {
++		const struct mtk_img_hdr *h =
++			(const struct mtk_img_hdr *)(fw->data + off);
++		char name[MTK_IMG_NAME_LEN + 1];
++		u32 dsize, hdr_size;
++
++		if (le32_to_cpu(h->magic) != MTK_IMG_MAGIC)
++			break;
++		if (le32_to_cpu(h->magic2) != MTK_IMG_MAGIC2)
++			break;
++
++		dsize = le32_to_cpu(h->dsize);
++		hdr_size = le32_to_cpu(h->hdr_size);
++		if (!hdr_size || hdr_size > 0x1000)
++			break;
++		if (off + hdr_size + (size_t)dsize > fw->size)
++			break;
++
++		memcpy(name, h->name, MTK_IMG_NAME_LEN);
++		name[MTK_IMG_NAME_LEN] = '\0';
++
++		if (!strcmp(name, SCP_LOADER_NAME) && !loader->data) {
++			loader->data = fw->data + off + hdr_size;
++			loader->size = dsize;
++			found++;
++		} else if (!strcmp(name, SCP_FIRMWARE_NAME) && !image->data) {
++			image->data = fw->data + off + hdr_size;
++			image->size = dsize;
++			found++;
++		} else if (!strcmp(name, SCP_DRAM_NAME) && !dram->data) {
++			dram->data = fw->data + off + hdr_size;
++			dram->size = dsize;
++			found++;
++		}
++
++		pr_debug("seccion \"%s\" off=0x%zx size=0x%x\n", name, off, dsize);
++
++		off += hdr_size + dsize;
++		off = ALIGN(off, 16);
++	}
++
++	if (!loader->data || !image->data) {
++		pr_err("faltan secciones en %s (loader=%d imagen=%d)\n",
++		       fwload_name, !!loader->data, !!image->data);
++		return -EINVAL;
++	}
++
++	/* La cola del loader (0x400-0x438) es la plantilla de scp_region_info: LK
++	 * tambien escribe encima.
++	 */
++	if (loader->size > SCP_REGION_INFO_OFFSET + sizeof(struct scp_region_info_st)) {
++		pr_err("loader de 0x%x bytes: pisaria scp_region_info\n", loader->size);
++		return -EINVAL;
++	}
++
++	return 0;
++}
++
++static void fwload_free_buf(void)
++{
++	if (fwload_buf_virt) {
++		dma_free_coherent(&scp_fwload_pdev->dev, fwload_buf_size,
++				  fwload_buf_virt, fwload_buf_dma);
++		fwload_buf_virt = NULL;
++		fwload_buf_size = 0;
++	}
++}
++
++static bool fwload_phys_ok(dma_addr_t phys, size_t size)
++{
++	u64 first = (u64)phys;
++	u64 last = (u64)phys + size - 1;
++
++	if (first < SCP_DRAM_MIN || last >= SCP_DRAM_MAX)
++		return false;
++	if ((first >> SCP_WINDOW_SHIFT) != (last >> SCP_WINDOW_SHIFT))
++		return false;
++
++	return true;
++}
++
++/*
++ * dma_alloc_coherent no garantiza ni el rango ni que no se cruce una ventana de
++ * 256 MiB, asi que pedimos hasta SCP_ALLOC_TRIES veces, nos quedamos con la primera
++ * buena y soltamos las malas al final.
++ */
++static int fwload_alloc_buf(size_t size)
++{
++	struct device *dev = &scp_fwload_pdev->dev;
++	void *bad_virt[SCP_ALLOC_TRIES];
++	dma_addr_t bad_dma[SCP_ALLOC_TRIES];
++	int nbad = 0, i, ret = -ENOMEM;
++
++	dma_set_coherent_mask(dev, DMA_BIT_MASK(32));
++
++	for (i = 0; i < SCP_ALLOC_TRIES; i++) {
++		dma_addr_t dma;
++		void *virt = dma_alloc_coherent(dev, size, &dma, GFP_KERNEL);
++
++		if (!virt)
++			break;
++
++		if (fwload_phys_ok(dma, size)) {
++			fwload_buf_virt = virt;
++			fwload_buf_dma = dma;
++			fwload_buf_size = size;
++			ret = 0;
++			break;
++		}
++
++		pr_notice("descarto buffer en 0x%llx (fuera de rango o cruza 256 MiB)\n",
++			  (u64)dma);
++		bad_virt[nbad] = virt;
++		bad_dma[nbad] = dma;
++		nbad++;
++	}
++
++	for (i = 0; i < nbad; i++)
++		dma_free_coherent(dev, size, bad_virt[i], bad_dma[i]);
++
++	if (ret)
++		pr_err("no consegui DRAM en 0x%llx-0x%llx sin cruzar 256 MiB\n",
++		       SCP_DRAM_MIN, SCP_DRAM_MAX - 1);
++
++	return ret;
++}
++
++#if ENABLE_SCP_EMI_PROTECTION
++#ifdef CONFIG_MTK_EMI_LEGACY
++static void fwload_set_mpu(dma_addr_t start, size_t size)
++{
++	struct emi_region_info_t region_info;
++
++	if (fwload_mpu_region < 0)
++		return;
++
++	region_info.region = fwload_mpu_region;
++	region_info.start = (unsigned long long)start;
++	region_info.end = (unsigned long long)start + size - 1;
++
++	SET_ACCESS_PERMISSION(region_info.apc, UNLOCK,
++			FORBIDDEN, FORBIDDEN, FORBIDDEN, FORBIDDEN,
++			FORBIDDEN, FORBIDDEN, FORBIDDEN, FORBIDDEN,
++			FORBIDDEN, FORBIDDEN, FORBIDDEN, FORBIDDEN,
++			NO_PROTECTION, FORBIDDEN, FORBIDDEN, NO_PROTECTION);
++
++	pr_notice("EMI MPU region %d: 0x%llx - 0x%llx\n",
++		  fwload_mpu_region, (u64)region_info.start, (u64)region_info.end);
++
++	emi_mpu_set_protection(&region_info);
++}
++#else
++static void fwload_set_mpu(dma_addr_t start, size_t size)
++{
++	if (fwload_mpu_region >= 0)
++		pr_notice("EMI MPU no legacy: no implementado, se omite\n");
++}
++#endif
++#else
++static void fwload_set_mpu(dma_addr_t start, size_t size) { }
++#endif
++
++static u32 fwload_calc_fwsize(u32 img_size)
++{
++	u32 sram = scpreg.scp_tcmsize;
++	u32 size;
++
++	/* scp_sramSize (dts) y el tamanio del recurso reg[0] deberian coincidir;
++	 * si no, nos quedamos con el menor: que el loader CM4 escriba fuera de la
++	 * TCM es una falla de bus en el SCP.
++	 */
++	if (!sram || (scpreg.total_tcmsize && scpreg.total_tcmsize < sram))
++		sram = scpreg.total_tcmsize;
++
++	if (fwload_fwsize)
++		return fwload_fwsize;
++
++	if (sram <= SCP_RTOS_START + fwload_tcm_tail) {
++		pr_err("scp_sramSize=0x%x demasiado chico\n", sram);
++		return 0;
++	}
++
++	size = sram - SCP_RTOS_START - fwload_tcm_tail;
++
++	/* nunca copiar mas de lo que hay en la imagen */
++	if (size > img_size)
++		size = img_size;
++
++	/* ni mas de lo que cabe en la TCM */
++	if (size > sram - SCP_RTOS_START)
++		size = sram - SCP_RTOS_START;
++
++	return size & ~3u;	/* el loader copia de a palabras */
++}
++
++static int scp_fwload_do(bool release_reset)
++{
++	const struct firmware *fw = NULL;
++	struct fwload_section loader, image, dram;
++	struct scp_region_info_st info;
++	size_t need;
++	u32 fwsize;
++	int ret, waited;
++
++	if (!scp_fwload_pdev) {
++		fwload_set_msg("el driver del SCP no probo: revisar el nodo del arbol");
++		pr_err("%s\n", fwload_msg);
++		return -ENODEV;
++	}
++
++	if (!scpreg.sram || !scpreg.cfg || !scpreg.clkctrl) {
++		fwload_set_msg("registros del SCP sin mapear");
++		pr_err("%s\n", fwload_msg);
++		return -ENODEV;
++	}
++
++	if (!scp_enable[SCP_A_ID]) {
++		fwload_set_msg("scp_enable[SCP_A] = 0: core_1 no quedo en \"enable\"");
++		pr_err("%s\n", fwload_msg);
++		return -ENODEV;
++	}
++
++	ret = request_firmware(&fw, fwload_name, &scp_fwload_pdev->dev);
++	if (ret) {
++		fwload_set_msg("request_firmware(%s) = %d", fwload_name, ret);
++		pr_err("%s\n", fwload_msg);
++		return ret;
++	}
++
++	ret = fwload_find_sections(fw, &loader, &image, &dram);
++	if (ret) {
++		fwload_set_msg("la imagen %s no tiene las secciones esperadas",
++			       fwload_name);
++		goto out_fw;
++	}
++
++	fwsize = fwload_calc_fwsize(image.size);
++	if (!fwsize) {
++		fwload_set_msg("no pude calcular ap_firmware_size");
++		ret = -EINVAL;
++		goto out_fw;
++	}
++
++	/* En DRAM va el loader en +0 y la imagen ENTERA en +0x800: los overlays de
++	 * los drivers de sensores viven mas alla de ap_firmware_size y el firmware
++	 * los va a buscar a DRAM.
++	 */
++	need = SCP_FW_DRAM_OFFSET + max_t(size_t, image.size, fwsize);
++	/* La ventana L1C empieza en SCP 0x80000 == desplazamiento 0x80000 del buffer:
++	 * direccion SCP X >= 0x80000  <->  fisica ap_loader_start + X.
++	 */
++	if (fwload_dram && dram.data)
++		need = max_t(size_t, need, SCP_DRAM_L1C_OFFSET + dram.size);
++	need = PAGE_ALIGN(need);
++
++	/* normalmente ya esta reservado desde scp_fwload_init() */
++	ret = 0;
++	if (!fwload_buf_virt || fwload_buf_size < need) {
++		fwload_free_buf();
++		ret = fwload_alloc_buf(need);
++	}
++	if (ret) {
++		fwload_set_msg("sin DRAM accesible por el SCP (%zu bytes)", need);
++		goto out_fw;
++	}
++
++	memset(fwload_buf_virt, 0, fwload_buf_size);
++	memcpy(fwload_buf_virt, loader.data, loader.size);
++	memcpy((char *)fwload_buf_virt + SCP_FW_DRAM_OFFSET, image.data, image.size);
++	/* El blob _dram va en SCP 0x80000. Pisa la zona de la imagen principal que
++	 * corresponde a ese rango (file 0x7f800+), que es todo ceros: ahi viven el
++	 * codigo residente en DRAM y los overlays de magnetometro / luz / proximidad,
++	 * cuyos punteros "data" de __overlay_struct apuntan a 0x800ad..0x85ced.
++	 */
++	if (fwload_dram && dram.data)
++		memcpy((char *)fwload_buf_virt + SCP_DRAM_L1C_OFFSET,
++		       dram.data, dram.size);
++
++	memset(&info, 0, sizeof(info));
++	/* partir de los valores que trae la plantilla (Il1c_con = Dl1c_con = 0x100) */
++	if (loader.size > SCP_REGION_INFO_OFFSET)
++		memcpy(&info, loader.data + SCP_REGION_INFO_OFFSET,
++		       min_t(size_t, sizeof(info), loader.size - SCP_REGION_INFO_OFFSET));
++	info.ap_loader_start	= (u32)fwload_buf_dma;
++	info.ap_loader_size	= loader.size;
++	info.ap_firmware_start	= (u32)fwload_buf_dma + SCP_FW_DRAM_OFFSET;
++	info.ap_firmware_size	= fwsize;
++	info.ap_dram_start	= (u32)fwload_buf_dma + SCP_DRAM_L1C_OFFSET;
++	if (fwload_dram_size)
++		info.ap_dram_size = fwload_dram_size;
++	else if (fwload_dram && dram.data)
++		info.ap_dram_size = dram.size;
++	else
++		info.ap_dram_size = SCP_NO_L1C;
++	info.ap_dram_backup_start = 0;
++	info.struct_size	= sizeof(info);
++
++	/* Il1c_con/Dl1c_con: la plantilla del loader trae 0x100 (= 1 pagina segun la
++	 * formula ((tam>>12)+1)<<8 de la rutina en 0x164 del loader). LK los deja en 0
++	 * cuando no hay l1c.
++	 */
++	if (fwload_l1c == 0 ||
++	    (fwload_l1c < 0 && info.ap_dram_size == SCP_NO_L1C)) {
++		info.Il1c_con = 0;
++		info.Dl1c_con = 0;
++	} else if (fwload_l1c == -2) {
++		u32 v = ((info.ap_dram_size >> 12) + 1) << 8;
++
++		info.Il1c_con = v;
++		info.Dl1c_con = v;
++	} else if (fwload_l1c > 0) {
++		info.Il1c_con = fwload_l1c;
++		info.Dl1c_con = fwload_l1c;
++	}
++	/* fwload_l1c == -1: se queda lo que trajo la plantilla */
++
++	pr_notice("imagen %s: loader 0x%x B, firmware 0x%x B, tcm 0x%x B\n",
++		  fwload_name, loader.size, image.size, scpreg.scp_tcmsize);
++	pr_notice("DRAM 0x%llx..0x%llx (%zu B)\n", (u64)fwload_buf_dma,
++		  (u64)fwload_buf_dma + fwload_buf_size - 1, fwload_buf_size);
++	pr_notice("ap_loader_start=0x%x size=0x%x\n",
++		  info.ap_loader_start, info.ap_loader_size);
++	pr_notice("ap_firmware_start=0x%x size=0x%x\n",
++		  info.ap_firmware_start, info.ap_firmware_size);
++	pr_notice("ap_dram_start=0x%x size=0x%x struct_size=%u\n",
++		  info.ap_dram_start, info.ap_dram_size, info.struct_size);
++	pr_notice("dram blob: %s 0x%x B | Il1c_con=0x%x Dl1c_con=0x%x\n",
++		  (fwload_dram && dram.data) ? "cargado" : "ausente",
++		  dram.data ? dram.size : 0, info.Il1c_con, info.Dl1c_con);
++
++	fwload_set_mpu(fwload_buf_dma, fwload_buf_size);
++
++	if (!release_reset) {
++		fwload_set_msg("ensayo en seco ok: loader 0x%x, fw 0x%x en 0x%x (reset sin soltar)",
++			       loader.size, fwsize, info.ap_firmware_start);
++		pr_notice("%s\n", fwload_msg);
++		ret = 0;
++		goto out_fw;
++	}
++
++	/* A partir de aca tocamos el hardware. */
++	writel(0, scpreg.cfg);			/* mantener el SCP en reset */
++	dsb(SY);
++
++	/* La SRAM ya la encendio scp_fwload_prepare_sram(). No repetirlo: la
++	 * secuencia la apaga un instante y borraria los buferes de IPI. */
++	if (!fwload_no_lk)
++		scp_enable_sram();
++
++	memcpy_to_scp(scpreg.sram, loader.data, loader.size);
++	memcpy_to_scp((void __iomem *)((char __iomem *)scpreg.sram +
++		      SCP_REGION_INFO_OFFSET), &info, sizeof(info));
++	dsb(SY);
++
++	/* Que la ruta de recuperacion del driver pueda rehacer esto sola. */
++	scp_region_info_copy = info;
++	scp_region_info = (struct scp_region_info_st *)
++			  ((char __iomem *)scpreg.sram + SCP_REGION_INFO_OFFSET);
++	scp_loader_base_virt = (phys_addr_t)(size_t)fwload_buf_virt;
++
++	fwload_done = true;
++	pr_notice("soltando el reset del SCP\n");
++	reset_scp(SCP_ALL_ENABLE);
++
++	for (waited = 0; waited < fwload_ready_ms; waited += 20) {
++		if (is_scp_ready(SCP_A_ID))
++			break;
++		msleep(20);
++	}
++
++	if (is_scp_ready(SCP_A_ID)) {
++		fwload_set_msg("SCP listo en %d ms", waited);
++		pr_notice("%s\n", fwload_msg);
++		ret = 0;
++	} else {
++		fwload_set_msg("el SCP no aviso en %u ms (cfg=0x%x)",
++			       fwload_ready_ms, readl(scpreg.cfg));
++		pr_err("%s\n", fwload_msg);
++		ret = -ETIMEDOUT;
++	}
++
++out_fw:
++	release_firmware(fw);
++	return ret;
++}
++
++/* ------------------------------------------------------------------ */
++/* sysfs: /sys/kernel/scp_fwload/                                      */
++/* ------------------------------------------------------------------ */
++
++static ssize_t load_show(struct kobject *kobj, struct kobj_attribute *attr,
++			 char *buf)
++{
++	return scnprintf(buf, PAGE_SIZE,
++		"1 = cargar y arrancar, 2 = ensayo en seco, 3 = parar en reset y rearmar\nestado: %d\n",
++		fwload_done);
++}
++
++static ssize_t load_store(struct kobject *kobj, struct kobj_attribute *attr,
++			  const char *buf, size_t count)
++{
++	unsigned int cmd;
++	int ret;
++
++	if (kstrtouint(buf, 0, &cmd))
++		return -EINVAL;
++	if (cmd < 1 || cmd > 3)
++		return -EINVAL;
++
++	if (!mutex_trylock(&fwload_lock))
++		return -EBUSY;
++
++	/* 3 = dejar el SCP parado en reset y rearmar, para cortar el bucle de
++	 * recuperacion y poder volver a disparar con echo 1.
++	 */
++	if (cmd == 3) {
++		if (scpreg.cfg) {
++			writel(0, scpreg.cfg);
++			dsb(SY);
++		}
++		fwload_done = false;
++		fwload_set_msg("SCP en reset, rearmado");
++		pr_notice("%s\n", fwload_msg);
++		mutex_unlock(&fwload_lock);
++		return count;
++	}
++
++	if (cmd == 1 && fwload_done) {
++		if (is_scp_ready(SCP_A_ID)) {
++			mutex_unlock(&fwload_lock);
++			pr_notice("el firmware ya estaba cargado y el SCP responde\n");
++			return count;
++		}
++		/* Cargado pero caido: lo paramos y reintentamos desde cero. */
++		pr_notice("el SCP no responde: lo dejo en reset y recargo\n");
++		writel(0, scpreg.cfg);
++		dsb(SY);
++		fwload_done = false;
++		scp_fwload_prepare_sram();
++	}
++
++	ret = scp_fwload_do(cmd == 1);
++	mutex_unlock(&fwload_lock);
++
++	return ret ? ret : count;
++}
++
++static ssize_t status_show(struct kobject *kobj, struct kobj_attribute *attr,
++			   char *buf)
++{
++	return scnprintf(buf, PAGE_SIZE,
++		"mensaje:    %s\n"
++		"cargado:    %d\n"
++		"lk_cargo:   %d\n"
++		"probe:      %d\n"
++		"scp_enable: %u\n"
++		"tcm:        0x%x (dts 0x%x)\n"
++		"dram:       0x%llx + 0x%zx\n"
++		"firmware:   %s\n",
++		fwload_msg, fwload_done, scp_fwload_lk_loaded(),
++		!!scp_fwload_pdev, scp_enable[SCP_A_ID],
++		scpreg.total_tcmsize, scpreg.scp_tcmsize,
++		(u64)fwload_buf_dma, fwload_buf_size, fwload_name);
++}
++
++static struct kobj_attribute fwload_load_attr =
++	__ATTR(load, 0644, load_show, load_store);
++static struct kobj_attribute fwload_status_attr =
++	__ATTR(status, 0444, status_show, NULL);
++
++static struct attribute *fwload_attrs[] = {
++	&fwload_load_attr.attr,
++	&fwload_status_attr.attr,
++	NULL,
++};
++
++static const struct attribute_group fwload_group = {
++	.attrs = fwload_attrs,
++};
++
++static struct kobject *fwload_kobj;
++
++static int __init scp_fwload_init(void)
++{
++	int ret;
++
++	fwload_kobj = kobject_create_and_add("scp_fwload", kernel_kobj);
++	if (!fwload_kobj)
++		return -ENOMEM;
++
++	ret = sysfs_create_group(fwload_kobj, &fwload_group);
++	if (ret) {
++		kobject_put(fwload_kobj);
++		fwload_kobj = NULL;
++		return ret;
++	}
++
++	if (fwload_no_lk && scp_fwload_pdev)
++		fwload_alloc_buf(SCP_BUF_PREALLOC);
++
++	pr_notice("listo: /sys/kernel/scp_fwload/{load,status}\n");
++	return 0;
++}
++late_initcall(scp_fwload_init);
++
++MODULE_LICENSE("GPL");
++MODULE_DESCRIPTION("Carga del firmware del SCP cuando el bootloader no lo hizo");
+--- a/drivers/misc/mediatek/scp/cm4/scp_helper.h
++++ b/drivers/misc/mediatek/scp/cm4/scp_helper.h
+@@ -165,6 +165,12 @@
+ extern struct scp_region_info_st scp_region_info_copy;
+ extern struct scp_region_info_st *scp_region_info;
+ extern void __iomem *scp_l1c_start_virt;
++
++/* scp_fwload.c: carga del firmware cuando el bootloader no lo hizo */
++extern unsigned int scp_enable[SCP_CORE_TOTAL];
++extern struct platform_device *scp_fwload_pdev;
++extern bool scp_fwload_boot_allowed(void);
++extern void scp_fwload_prepare_sram(void);
+ #endif
+ 
+ __attribute__((weak))
+--- a/drivers/misc/mediatek/scp/cm4/v01/scp_helper.c
++++ b/drivers/misc/mediatek/scp/cm4/v01/scp_helper.c
+@@ -616,14 +616,14 @@
+ 		pr_debug("[SCP] %s: timeout = %d\n", __func__, timeout);
+ 	}
+ 
+-	if (scp_enable[SCP_A_ID]) {
++	if (scp_enable[SCP_A_ID] && scp_fwload_boot_allowed()) {
+ 		writel(1, scp_reset_reg);  /* release reset */
+ 		dsb(SY);
+ 
+ #if SCP_BOOT_TIME_OUT_MONITOR
+-		scp_ready_timer[SCP_A_ID].tl.expires =
+-			jiffies + SCP_READY_TIMEOUT;
+-		add_timer(&(scp_ready_timer[SCP_A_ID].tl));
++		/* mod_timer y no add_timer: al recargar puede seguir armado (BUG_ON) */
++		mod_timer(&(scp_ready_timer[SCP_A_ID].tl),
++			  jiffies + SCP_READY_TIMEOUT);
+ #endif
+ 	}
+ 
+@@ -1841,6 +1841,9 @@
+ 		pr_err("[SCP] feature maps: <%d  %d>\n", f_idx, f_mcps);
+ 	}
+ 
++	/* para scp_fwload.c: request_firmware() y dma_alloc_coherent() */
++	scp_fwload_pdev = pdev;
++
+ 	/*scp core 1*/
+ 	of_property_read_string(pdev->dev.of_node, "core_1", &core_status);
+ 	if (strcmp(core_status, "enable") != 0)
+@@ -1975,6 +1978,8 @@
+ 		pr_err("[SCP] scp disabled!!\n");
+ 		goto err_2;
+ 	}
++	/* si LK no lo cargo, la TCM esta apagada y con basura */
++	scp_fwload_prepare_sram();
+ 	/* scp platform initialise */
+ 	scp_region_info_init();
+ 	pr_debug("[SCP] platform init\n");
