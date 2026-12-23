@@ -1,0 +1,16 @@
+#!/sbin/openrc-run
+description="WiFi/BT MediaTek CONNAC (reemplaza a los daemons de Android)"
+supervisor=supervise-daemon
+command=/usr/local/bin/t220-wmt
+command_args=daemon
+output_log=/var/log/t220-wmt.log
+error_log=/var/log/t220-wmt.log
+respawn_delay=3
+respawn_max=3
+depend() { need localmount; after modules udev; before networkmanager; }
+start_pre() {
+	# faltan .cfg opcionales: sin esto cada uno espera 60 s y el driver aborta a los 4 s
+	echo 1 > /proc/sys/kernel/firmware_config/ignore_sysfs_fallback
+	echo 1 > /sys/class/firmware/timeout
+}
+start_post() { ( /usr/local/bin/t220-wmt wifi-on >> /var/log/t220-wmt.log 2>&1 </dev/null & ) ; }

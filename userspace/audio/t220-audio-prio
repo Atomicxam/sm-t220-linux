@@ -1,0 +1,14 @@
+#!/bin/sh
+# Da tiempo real a los hilos de audio de PulseAudio. rtkit no sirve aquí: polkit no identifica procesos en este kernel.
+while :; do
+	for p in $(pgrep -x pulseaudio); do
+		for t in /proc/$p/task/*; do
+			i=${t##*/}; [ "$(cut -d' ' -f41 "$t/stat" 2>/dev/null)" = 0 ] || continue
+			case "$(cat "$t/comm" 2>/dev/null)" in
+				alsa-*|bluez*) chrt -f -p 12 "$i" ;;
+				*) [ "$(cut -d' ' -f19 "$t/stat" 2>/dev/null)" = -11 ] || renice -n -11 -p "$i" >/dev/null ;;
+			esac
+		done
+	done
+	sleep 3
+done

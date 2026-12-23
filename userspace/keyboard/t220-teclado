@@ -1,0 +1,5 @@
+#!/bin/sh
+# Teclado en pantalla con fila numérica: reemplaza las distribuciones sin recompilar stevia.
+D=/usr/local/share/stevia-layouts
+export G_RESOURCE_OVERLAYS="/mobi/phosh/stevia/layouts=$D"
+exec /usr/bin/phosh-osk-stevia "$@"

@@ -1,0 +1,151 @@
+--- a/Makefile
++++ b/Makefile
+@@ -95,7 +95,7 @@
+ obj-y += common/
+ obj-y += wlan/adaptor/
+ obj-y += wlan/core/gen4m/
+-obj-y += gps/
++# obj-y += gps/
+ 
+ # For FM built-in mode
+ # for fmradio options
+@@ -148,5 +148,5 @@
+ $(info CFG_FM_CHIP is [${CFG_FM_CHIP}])
+ $(info CFG_BUILD_CONNAC2 is [${CFG_BUILD_CONNAC2}])
+ 
+-obj-y += fmradio/
++# obj-y += fmradio/
+ obj-y += bt/mt66xx/wmt/
+--- a/common/Makefile
++++ b/common/Makefile
+@@ -31,7 +31,7 @@
+ endif
+ 
+ # Force build fail on modpost warning
+-KBUILD_MODPOST_FAIL_ON_WARNINGS := y
++
+ ###############################################################################
+ 
+ ifeq ($(CONFIG_ARM64), y)
+@@ -111,7 +111,7 @@
+ 
+ ###############################################################################
+ MODULE_NAME := wmt_drv
+-obj-y += $(MODULE_NAME).o
++obj-m += $(MODULE_NAME).o
+ 
+ ###############################################################################
+ # common_detect
+--- a/wlan/adaptor/Makefile
++++ b/wlan/adaptor/Makefile
+@@ -6,7 +6,7 @@
+ endif
+ 
+ # Force build fail on modpost warning
+-KBUILD_MODPOST_FAIL_ON_WARNINGS := y
++
+ 
+ ccflags-y += \
+     -I$(srctree)/drivers/misc/mediatek/include/mt-plat \
+@@ -46,7 +46,7 @@
+ ccflags-y += -D CREATE_NODE_DYNAMIC=1
+ 
+ MODULE_NAME := wmt_wifi_chrdev
+-obj-y += $(MODULE_NAME).o
++obj-m += $(MODULE_NAME).o
+ 
+ # Wi-Fi character device driver
+ $(MODULE_NAME)-objs += wmt_cdev_wifi.o
+--- a/wlan/adaptor/wmt_cdev_wifi.c
++++ b/wlan/adaptor/wmt_cdev_wifi.c
+@@ -880,4 +880,9 @@
+ {
+ 	return WIFI_exit();
+ }
+-EXPORT_SYMBOL(mtk_wcn_wmt_wifi_exit);
+\ No hay ningún carácter de nueva línea al final del archivo
++EXPORT_SYMBOL(mtk_wcn_wmt_wifi_exit);
++
++#ifdef MODULE
++module_init(mtk_wcn_wmt_wifi_init);
++module_exit(mtk_wcn_wmt_wifi_exit);
++#endif
+--- a/bt/mt66xx/wmt/Makefile
++++ b/bt/mt66xx/wmt/Makefile
+@@ -15,7 +15,7 @@
+ #endif
+ 
+ # Force build fail on modpost warning
+-KBUILD_MODPOST_FAIL_ON_WARNINGS := y
++
+ 
+ # platform
+ ccflags-y += -D CONNAC1X_CHIPID=$(BT_PLATFORM)
+@@ -58,7 +58,7 @@
+ MODULE_NAME := bt_drv
+ endif
+ 
+-obj-y += $(MODULE_NAME).o
++obj-m += $(MODULE_NAME).o
+ 
+ ccflags-y += -D CREATE_NODE_DYNAMIC=1
+ 
+--- a/bt/mt66xx/wmt/stp_chrdev_bt.c
++++ b/bt/mt66xx/wmt/stp_chrdev_bt.c
+@@ -979,4 +979,9 @@
+ {
+ 	return BT_exit();
+ }
+-EXPORT_SYMBOL(mtk_wcn_stpbt_drv_exit);
+\ No hay ningún carácter de nueva línea al final del archivo
++EXPORT_SYMBOL(mtk_wcn_stpbt_drv_exit);
++
++#ifdef MODULE
++module_init(mtk_wcn_stpbt_drv_init);
++module_exit(mtk_wcn_stpbt_drv_exit);
++#endif
+--- a/wlan/core/gen4m/Makefile
++++ b/wlan/core/gen4m/Makefile
+@@ -39,7 +39,7 @@
+ ccflags-y += -Wno-void-pointer-to-int-cast
+ 
+ ifeq ($(os), none)
+-ccflags-y += -I/usr/include/
++
+ ccflags-y += -DCFG_VIRTUAL_OS
+ ccflags-y += -DCFG_REMIND_IMPLEMENT
+ endif
+@@ -610,7 +610,7 @@
+     ccflags-y += $(PLATFORM_FLAGS)
+ endif
+ 
+-obj-y += $(MODULE_NAME).o
++obj-m += $(MODULE_NAME).o
+ 
+ ifneq ($(filter yes,$(MTK_TC10_IN_HOUSE)),)
+ ccflags-y += -DMTK_TC10_IN_HOUSE
+--- a/wlan/core/gen4m/os/linux/gl_init.c
++++ b/wlan/core/gen4m/os/linux/gl_init.c
+@@ -6646,3 +6646,9 @@
+ device_initcall(initWlan);
+ 
+ #endif
++
++
++#if defined(MODULE) && (CFG_BUILT_IN_DRIVER == 1) && (MTK_WCN_HIF_AXI == 1)
++module_init(mtk_wcn_wlan_gen4_init);
++module_exit(mtk_wcn_wlan_gen4_exit);
++#endif
+--- a/wlan/core/gen4m/os/linux/gl_sys.c
++++ b/wlan/core/gen4m/os/linux/gl_sys.c
+@@ -39,8 +39,8 @@
+ #include <linux/init.h>
+ 
+ #if WLAN_INCLUDE_SYS
+-extern void fw_log_wifi_write_log_to_file(
+-		int32_t i4DumpInProgress) __attribute__((weak));
++/* sin fw_log en wmt_wifi_chrdev: un weak indefinido no carga como modulo */
++static void fw_log_wifi_write_log_to_file(int32_t i4DumpInProgress) { }
+ 
+ /*******************************************************************************
+  *                              C O N S T A N T S

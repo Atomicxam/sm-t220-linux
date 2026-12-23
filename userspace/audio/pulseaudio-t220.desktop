@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=PulseAudio
+Exec=/usr/local/bin/t220-pulse
+X-GNOME-Autostart-Phase=Initialization
+NoDisplay=true

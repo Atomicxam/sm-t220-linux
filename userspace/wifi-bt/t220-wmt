@@ -1,0 +1,109 @@
+#!/usr/bin/python3
+"""Enciende el combo WiFi/BT (CONNAC MT6765) sin los daemons de Android.
+Reemplaza a wmt_loader + wmt_launcher
+Uso: t220-wmt daemon | t220-wmt wifi-on | t220-wmt wifi-off | t220-wmt nvram"""
+import fcntl, glob, os, select, struct, subprocess, sys, time
+
+FW = '/lib/firmware'
+NVRAM = '/var/lib/t220-wifi/WIFI'
+def log(*a): print(time.strftime('%T'), *a, flush=True)
+def _ioc(d, t, n, s): return (d << 30) | (s << 16) | (t << 8) | n
+def _w(n, s): return _ioc(1, 0xa0, n, s)
+SET_STP_MODE, SET_PATCH_NUM, SET_PATCH_INFO, SET_ROM = _w(5, 4), _w(14, 4), _w(15, 8), _w(31, 8)
+SET_CHIPID, KILL = _w(23, 4), _w(13, 4)
+def det(n, d=2): return _ioc(d, ord('w'), n, 4)
+
+def wait(path, t=15):
+    for _ in range(t * 10):
+        if os.path.exists(path): return True
+        time.sleep(0.1)
+    return False
+
+def header(f):
+    with open(f, 'rb') as h: b = h.read(32)
+    # 16 fecha, 4 plataforma, 2 hw, 2 sw, 4 dirección, 4 tipo (big endian)
+    return b[24:32]
+
+def detect():
+    subprocess.run(['modprobe', 'wmt_drv'], check=True)
+    if not wait('/dev/wmtdetect'): raise SystemExit('sin /dev/wmtdetect')
+    if os.path.exists('/dev/stpwmt'): return
+    fd = os.open('/dev/wmtdetect', os.O_RDWR)
+    log('hw_init', fcntl.ioctl(fd, det(10), 0))   # registra el platform driver; sin esto el chip da 0
+    chip = fcntl.ioctl(fd, det(3), 0)
+    log('chip SoC', hex(chip))
+    if chip <= 0: raise SystemExit('chip no detectado')
+    fcntl.ioctl(fd, det(1, 1), chip)
+    fcntl.ioctl(fd, det(5), 0)
+    try: log('module_init', fcntl.ioctl(fd, det(4), chip))
+    except OSError as e: log('module_init', e, '(esperado: BT va como módulo aparte)')
+    os.close(fd)
+
+def daemon():
+    detect()
+    if not wait('/dev/stpwmt'): raise SystemExit('sin /dev/stpwmt')
+    fd = os.open('/dev/stpwmt', os.O_RDWR | os.O_NOCTTY)
+    fcntl.ioctl(fd, KILL, 0)
+    fcntl.ioctl(fd, SET_STP_MODE, 3 | (2 << 4))   # BTIF, FM por comm
+    log('modo STP BTIF puesto')
+    for m in ('wmt_wifi_chrdev', 'wlan_6765_axi', 'bt_drv_connac1x'):
+        r = subprocess.run(['modprobe', m], capture_output=True, text=True)
+        log('modprobe', m, r.returncode, r.stderr.strip())
+    p = select.poll(); p.register(fd, select.POLLIN)
+    num_set = False
+    while True:
+        if not p.poll(2000): continue
+        cmd = os.read(fd, 256).split(b'\0')[0].decode(errors='replace')
+        if not cmd: time.sleep(0.05); continue
+        ok = True
+        try:
+            if cmd == 'srh_patch':
+                for f in sorted(glob.glob(FW + '/soc1_0_patch_mcu_*_hdr.bin')):
+                    a = header(f)
+                    if not num_set: fcntl.ioctl(fd, SET_PATCH_NUM, a[0] >> 4); num_set = True
+                    s = struct.pack('=I4s256s', a[0] & 15, b'\0' + a[1:4], os.path.basename(f).encode())
+                    fcntl.ioctl(fd, SET_PATCH_INFO, s)
+                    log('parche', os.path.basename(f), a.hex())
+            elif cmd == 'srh_rom_patch':
+                for f in sorted(glob.glob(FW + '/soc1_0_ram_*_hdr.bin')):
+                    a = header(f)
+                    s = struct.pack('=I4s256s', a[7], b'\0' + a[1:4], os.path.basename(f).encode())
+                    fcntl.ioctl(fd, SET_ROM, s)
+                    log('rom', os.path.basename(f), 'tipo', a[7], a.hex())
+        except OSError as e:
+            ok = False; log('ERROR', cmd, e)
+        log('cmd', cmd, 'ok' if ok else 'fail')
+        os.write(fd, b'ok' if ok else b'fail')
+
+def wr(data):
+    fd = os.open('/dev/wmtWifi', os.O_RDWR)
+    try: return os.write(fd, data)
+    finally: os.close(fd)
+
+def nvram():
+    """Copia la calibración WiFi desde nvdata, montada solo lectura."""
+    if os.path.exists(NVRAM): return
+    dev = '/dev/disk/by-partlabel/nvdata'
+    if not os.path.exists(dev): log('sin partición nvdata'); return
+    m = '/run/t220-nvdata'; os.makedirs(m, exist_ok=True)
+    r = subprocess.run(['mount', '-t', 'ext4', '-o', 'ro,noload', dev, m], capture_output=True, text=True)
+    if r.returncode: log('mount nvdata', r.stderr.strip()); return
+    try:
+        src = m + '/APCFG/APRDEB/WIFI'
+        if os.path.exists(src):
+            d = open(src, 'rb').read(); os.makedirs(os.path.dirname(NVRAM), exist_ok=True)
+            old = os.umask(0o077); open(NVRAM, 'wb').write(d); os.umask(old); log('nvram copiada', len(d))
+        else: log('sin archivo WIFI en nvdata')
+    finally: subprocess.run(['umount', m])
+
+def wifi_on():
+    if not wait('/dev/wmtWifi', 20): raise SystemExit('sin /dev/wmtWifi')
+    nvram()
+    if os.path.exists(NVRAM):
+        try: log('nvram ->', wr(b'WR-BUF:NVRAM' + open(NVRAM, 'rb').read()))
+        except OSError as e: log('nvram no aceptada', e)
+    for n in range(3):
+        try: log('wifi on ->', wr(b'1')); return
+        except OSError as e: log('wifi on intento', n + 1, e); time.sleep(3)
+
+{'daemon': daemon, 'wifi-on': wifi_on, 'wifi-off': lambda: log(wr(b'0')), 'nvram': nvram}[sys.argv[1]]()

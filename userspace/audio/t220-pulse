@@ -1,0 +1,5 @@
+#!/bin/sh
+# Al volver a entrar quedaba vivo el PulseAudio de la sesión anterior, dueño de la tarjeta: cerrarlo primero.
+pkill -u "$(id -u)" -x pulseaudio; i=0
+while pgrep -u "$(id -u)" -x pulseaudio >/dev/null && [ $i -lt 20 ]; do sleep 0.2; i=$((i+1)); done
+exec /usr/bin/pulseaudio --start --exit-idle-time=-1

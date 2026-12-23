@@ -1,0 +1,16 @@
+#!/bin/sh
+# Cambia el gadget USB de NCM a ECM (
+# El u_ether de MTK rechaza el vaciado por temporizador de NCM (skb NULL), así que NCM nunca transmite.
+G=/sys/kernel/config/usb_gadget/g1; L=/var/log/t220-usbnet.log
+[ -d "$G" ] || { echo "sin gadget g1" >> $L; exit 1; }
+[ -e "$G/configs/c.1/ecm.usb0" ] && exit 0
+UDC=$(cat $G/UDC); [ -n "$UDC" ] || UDC=$(ls /sys/class/udc | head -n1)
+H=$(cat $G/functions/ncm.usb0/host_addr 2>/dev/null)
+ip link set usb0 down 2>/dev/null
+echo "" > $G/UDC; sleep 1
+rm -f $G/configs/c.1/ncm.usb0; rmdir $G/functions/ncm.usb0 2>> $L
+if mkdir $G/functions/ecm.usb0 2>> $L; then F=ecm.usb0; else F=ncm.usb0; mkdir $G/functions/$F 2>> $L; fi
+[ -n "$H" ] && echo "$H" > $G/functions/$F/host_addr
+ln -s $G/functions/$F $G/configs/c.1/$F
+echo "$UDC" > $G/UDC
+echo "$(date) gadget $F en $UDC" >> $L

@@ -1,0 +1,4 @@
+#!/sbin/openrc-run
+description="Prioridad de tiempo real para el audio"
+supervisor=supervise-daemon
+command=/usr/local/bin/t220-audio-prio

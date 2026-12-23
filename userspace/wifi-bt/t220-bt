@@ -1,0 +1,29 @@
+#!/usr/bin/python3
+"""Puente /dev/stpbt (driver MTK, flujo H4) <-> /dev/vhci (BlueZ)"""
+import os, select, sys, time
+def log(*a): print(time.strftime('%T'), *a, flush=True)
+HDR = {1: (3, lambda h: h[2]), 2: (4, lambda h: h[2] | h[3] << 8), 3: (3, lambda h: h[2]), 4: (2, lambda h: h[1])}
+stp = os.open('/dev/stpbt', os.O_RDWR | os.O_NONBLOCK); log('stpbt abierto')
+vh = os.open('/dev/vhci', os.O_RDWR | os.O_NONBLOCK); os.write(vh, b'\xff\x00'); log('vhci creado')
+buf = bytearray(); p = select.poll(); p.register(stp, select.POLLIN); p.register(vh, select.POLLIN)
+def tx(d):
+    while d:
+        try: n = os.write(stp, d); d = d[n:]
+        except BlockingIOError: time.sleep(0.002)
+while True:
+    for fd, ev in p.poll():
+        if ev & (select.POLLERR | select.POLLHUP) and not ev & select.POLLIN: log('fin', fd, ev); sys.exit(1)
+        try: d = os.read(fd, 4096)
+        except BlockingIOError: continue
+        if fd == vh:
+            if d and d[0] in (1, 2, 3): tx(d)
+            continue
+        if not d: time.sleep(0.01); continue
+        buf += d
+        while buf:
+            if buf[0] not in (2, 3, 4): log('byte inesperado', hex(buf[0])); del buf[0]; continue
+            n, f = HDR[buf[0]]
+            if len(buf) < 1 + n: break
+            t = 1 + n + f(buf[1:1 + n])
+            if len(buf) < t: break
+            os.write(vh, bytes(buf[:t])); del buf[:t]

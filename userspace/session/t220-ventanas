@@ -1,0 +1,8 @@
+#!/bin/sh
+# Ventanas flotantes CON teclado en pantalla. Phosh une ambas cosas al "modo acoplado" y en cada inicio
+# vuelve a maximizar todo, por eso se corrige después de que arranca.
+for t in 4 6 10; do
+	sleep $t
+	gsettings set sm.puri.phoc auto-maximize false
+	gsettings set org.gnome.desktop.wm.preferences button-layout 'appmenu:minimize,maximize,close'
+done

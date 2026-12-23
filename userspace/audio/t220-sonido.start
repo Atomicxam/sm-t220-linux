@@ -1,0 +1,4 @@
+#!/bin/sh
+# Ruta parlantes: salida HP del codec + amplificadores AW87359. PGA en 0 dB: venía en +8 dB y saturaba el amplificador.
+amixer -q -c0 cset name=Headset_PGAL_GAIN 8; amixer -q -c0 cset name=Headset_PGAR_GAIN 8
+for c in Audio_Amp_R_Switch Audio_Amp_L_Switch Ext_Speaker_Amp_Switch; do amixer -q -c0 cset name="$c" On; done

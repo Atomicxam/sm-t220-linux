@@ -1,0 +1,68 @@
+#!/usr/bin/python3
+"""Proxy entre phrog y greetd (SM-T220).
+phrog abre una primera sesion con usuario vacio/desconocido y luego otra con el correcto; greetd rechaza la segunda
+("a session is already being configured") y la 1a clave se pierde. Aqui: usuario inexistente -> el unico usuario humano,
+y si ya hay una sesion a medias se cancela antes de crear la nueva. No registra claves.
+Uso: t220-greetd-proxy SOCKET_NUEVO  (upstream = $GREETD_SOCK)"""
+import json, os, pwd, socket, struct, sys, threading, time
+UP, NEW = os.environ["GREETD_SOCK"], sys.argv[1]
+LOG = os.environ.get("T220_PROXY_LOG", "/var/log/t220-sesion/greetd-proxy.log")
+def log(*a):
+    try:
+        with open(LOG, "a") as f: print(time.strftime("%T"), *a, file=f)
+    except OSError: pass
+def rx(s):
+    h = b""
+    while len(h) < 4:
+        c = s.recv(4 - len(h))
+        if not c: return None
+        h += c
+    n = struct.unpack("=I", h)[0]; b = b""
+    while len(b) < n:
+        c = s.recv(n - len(b))
+        if not c: return None
+        b += c
+    return json.loads(b)
+def tx(s, o):
+    b = json.dumps(o).encode(); s.sendall(struct.pack("=I", len(b)) + b)
+def human():
+    if os.environ.get("T220_PROXY_USER"): return os.environ["T220_PROXY_USER"]
+    u = [p.pw_name for p in pwd.getpwall() if 1000 <= p.pw_uid < 60000 and not p.pw_shell.endswith(("nologin", "false"))]
+    return u[0] if len(u) == 1 else None
+def exists(n):
+    try: pwd.getpwnam(n); return bool(n)
+    except (KeyError, ValueError): return False
+def serve(c):
+    up = None; pending = False
+    try:
+        up = socket.socket(socket.AF_UNIX); up.connect(UP)
+        while (m := rx(c)) is not None:
+            t = m.get("type")
+            if t == "create_session":
+                name = m.get("username") or ""
+                if not exists(name) and human(): m["username"] = human()
+                log("create_session", repr(name), "->", repr(m.get("username")), "habia_pendiente=%s" % pending)
+                if pending:
+                    tx(up, {"type": "cancel_session"}); log("cancel previa:", (rx(up) or {}).get("type"))
+                    pending = False
+            tx(up, m); r = rx(up)
+            if r is None: log(t, "greetd cerro la conexion"); break
+            log(t, "=>", r.get("type"), r.get("error_type", ""), r.get("auth_message_type", ""))
+            if t == "create_session": pending = r.get("type") != "error"
+            elif t in ("cancel_session", "start_session"): pending = False
+            elif r.get("type") == "error": pending = False
+            tx(c, r)
+    except (OSError, ValueError) as e: log("error", type(e).__name__, e)
+    finally:
+        c.close()
+        if up: up.close()
+srv = socket.socket(socket.AF_UNIX)
+try: os.unlink(NEW)
+except FileNotFoundError: pass
+os.umask(0o077); srv.bind(NEW); srv.listen(8); log("proxy listo")
+PADRE = os.getppid()
+srv.settimeout(5)
+while os.getppid() == PADRE:   # termina junto con el saludo
+    try: c = srv.accept()[0]
+    except socket.timeout: continue
+    c.settimeout(None); threading.Thread(target=serve, args=(c,), daemon=True).start()

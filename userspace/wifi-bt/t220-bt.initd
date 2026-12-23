@@ -1,0 +1,10 @@
+#!/sbin/openrc-run
+description="Puente Bluetooth MediaTek <-> BlueZ"
+supervisor=supervise-daemon
+command=/usr/local/bin/t220-bt
+output_log=/var/log/t220-bt.log
+error_log=/var/log/t220-bt.log
+respawn_delay=5
+respawn_max=3
+depend() { need t220-wmt; before bluetooth; }
+start_pre() { i=0; while [ ! -e /dev/stpbt ] && [ $i -lt 20 ]; do sleep 1; i=$((i+1)); done; [ -e /dev/stpbt ]; }
