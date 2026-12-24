@@ -1,0 +1,15 @@
+#!/sbin/openrc-run
+# Lanza guard.sh en segundo plano una vez por arranque, para que la
+# comprobación "GPU por 35 s o vuelve a CPU" funcione SIN que nadie tenga
+# que correr guard.sh a mano. Oneshot: no se reinicia solo (needs_start
+# evita relanzarlo si ya corrió este arranque).
+name="t220-gpu-guard"
+description="Confirma o revierte el modo GPU de phoc tras el primer login del arranque"
+command="/usr/local/libexec/t220-gpu-guard.sh"
+command_background="yes"
+pidfile="/run/${RC_SVCNAME}.pid"
+
+depend() {
+	need localmount
+	after greetd
+}

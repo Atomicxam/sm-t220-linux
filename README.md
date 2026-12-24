@@ -22,9 +22,10 @@ Everything was developed and tested on **one** tablet (firmware `T220XXSAEYE4`).
 | Accelerometer (auto-rotation), compass | ✅ | Behind the SCP coprocessor, which LK does not start when booting from recovery; the kernel now loads it (patch 0004) |
 | Light sensor | 🚧 | Initialises, but delivers no events yet |
 | Flatpak | ✅ | Needs patch 0005 and bubblewrap 0.11 |
-| GPU (PowerVR GE8320) | 🚧 | Separate work: [img-pvr](https://github.com/Atomicxam/img-pvr) |
+| GPU (PowerVR GE8320) | 🚧 | Own open-source Vulkan driver (`img-pvr`) draws real triangles and runs zink/GTK4-Vulkan; system still defaults to CPU behind a fuse (`/var/lib/t220-gpu/modo`), see `userspace/gpu/` |
 | Cameras, GPS | ❌ | The camera kernel drivers are there, but there is no V4L2 interface: image processing lives in MediaTek's closed Android HAL |
-| Microphone, headphone jack | untested | |
+| Microphone | ✅ | `hw:0,1`, left channel (right channel arrives ~8 dB lower); `t220-mic` + PulseAudio source in `t220.pa` |
+| Headphone jack | untested | |
 
 ## What was wrong (the useful part)
 
@@ -63,7 +64,7 @@ Firmware is **not** included; take it from your own device (`/vendor/firmware`, 
 | Directory | Contents |
 |---|---|
 | `wifi-bt/` | `t220-wmt` replaces Android's `wmt_loader` + `wmt_launcher`; `t220-bt` is the HCI bridge |
-| `audio/` | PulseAudio sink, speaker route, real-time priority for the audio threads, `t220_dsp.c` (LADSPA) |
+| `audio/` | PulseAudio sink **and source** (`t220.pa`), speaker route, real-time priority for the audio threads, `t220_dsp.c` (LADSPA), `t220-mic` (codec registers for the microphone), `t220-pulse` (re-launches PulseAudio cleanly on login) |
 | `sensors/` | `t220-sensorproxy` (`net.hadess.SensorProxy` over the MTK sensor nodes, with compass calibration) and a GTK 4 compass app |
 | `flatpak/` | LD_PRELOAD shim that shrinks the initial window of GTK 3 apps that ask for 1280x800 |
 | `display/` | `pixgiro.c` and its bit-exactness test |
@@ -71,6 +72,8 @@ Firmware is **not** included; take it from your own device (`/vendor/firmware`, 
 | `packages/` | apk `commit_hooks.d` script that puts locally modified package files back after an upgrade (copies live in `/usr/local/share/t220-ajustes`) |
 | `session/` | greetd proxy for phrog's double login, floating windows with the OSK enabled, `pidfd` fallback for GLib on 4.19 |
 | `usb/` | Switches the gadget from NCM to ECM |
+| `gpu/` | `phoc` wrapper (CPU/GPU/GPU-trial fuse in `/var/lib/t220-gpu/modo`, self-reverts to CPU if the desktop doesn't survive 35 s), `guard.sh` + `t220-gpu-guard.initd` (external watchdog, screenshot-based, runs once per boot), `kmod-gpu-busy/` (out-of-tree module exposing real GPU usage for Resources), `instalar.sh` (not run yet — see PLAN) |
+| `sonido-encendido/` | One-shot power-on chime, played straight to ALSA before PulseAudio starts, silent 00:00-07:00 |
 
 Scripts are written for OpenRC and comments are in Spanish.
 
@@ -83,4 +86,4 @@ Scripts are written for OpenRC and comments are in Spanish.
 
 ---
 
-**Resumen en español:** parches y programas para usar Linux en la Galaxy Tab A7 Lite Wi-Fi. Funcionan pantalla, táctil, WiFi, Bluetooth, parlantes, rotación automática, brújula y Flatpak. Faltan sensor de luz, GPU, cámaras y GPS. Probado en una sola tablet; respalda la tuya antes de intentar nada.
+**Resumen en español:** parches y programas para usar Linux en la Galaxy Tab A7 Lite Wi-Fi. Funcionan pantalla, táctil, WiFi, Bluetooth, parlantes, micrófono, rotación automática, brújula y Flatpak. GPU en obras (dibuja de verdad, pero el sistema sigue por CPU por defecto detrás de un fusible). Faltan sensor de luz, cámaras y GPS. Probado en una sola tablet; respalda la tuya antes de intentar nada.

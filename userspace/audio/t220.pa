@@ -1,11 +1,17 @@
 # Parlantes de la SM-T220 (MT6357 HP -> 2x AW87359). El resto de los PCM son de telefonía y no se tocan.
 # mmap=0 OBLIGATORIO: el búfer vive en SRAM sin struct page; mapearlo corrompe contadores de páginas y termina en pánico (visto 22-dic 21:33).
 # rewind_safeguard enorme = sin retrocesos: al cambiar volumen, retroceder dejaba un salto de fase audible (medido con hw:0,9).
-# channel_map al revés: los parlantes físicos están cruzados respecto de los canales.
+# channel_map al revés: los parlantes físicos están cruzados respecto de los canales (Amaro, 23-dic).
 .nofail
 load-module module-alsa-sink device=hw:0,0 sink_name=parlantes_crudo rate=48000 channels=2 channel_map=front-right,front-left mmap=0 tsched=0 fragments=8 fragment_size=8192 rewind_safeguard=65536 sink_properties="device.description='Parlantes sin mejora' device.icon_name='audio-speakers' device.form_factor='speaker'"
 set-default-sink parlantes_crudo
 # Proceso propio (t220_dsp.c): control = cuerpo dB, graves virtuales %, ancho %, ganancia dB. Si falla queda la salida cruda.
 load-module module-ladspa-sink sink_name=parlantes sink_master=parlantes_crudo plugin=t220_dsp label=t220_dsp control=6,0,20,0 sink_properties="device.description='Parlantes' device.icon_name='audio-speakers' device.form_factor='speaker'"
 set-default-sink parlantes
+.fail
+# Micrófono (hw:0,1, canal izquierdo; el derecho llega 8 dB más bajo). Probado el 24-dic con tono de 1 kHz. mmap=0 igual que los parlantes.
+.nofail
+load-module module-alsa-source device=hw:0,1 source_name=mic_crudo rate=48000 channels=2 mmap=0 tsched=0 source_properties="device.description='Micrófono (crudo)'"
+load-module module-remap-source source_name=microfono master=mic_crudo channels=1 channel_map=mono master_channel_map=front-left remix=no source_properties="device.description='Micrófono' device.icon_name='audio-input-microphone'"
+set-default-source microfono
 .fail

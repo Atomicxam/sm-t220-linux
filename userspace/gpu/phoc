@@ -3,7 +3,11 @@
 #   cpu  renderer pixman, sin GPU (tambien el de la pantalla de entrada, siempre)
 #   gpu  gles2 (zink) sobre el driver libre de la PowerVR
 # Fusible: /var/lib/t220-gpu/modo. En "gpu" se escribe "cpu" antes de partir y vuelve a "gpu" solo si
-# phoc y phosh siguen vivos 25 s despues; "gpu-prueba" no vuelve solo: hay que confirmarlo.
+# phoc y phosh siguen vivos 35 s despues; "gpu-prueba" no vuelve solo: hay que confirmarlo.
+# Esto ya es "a prueba de reinicio": si la sesion con GPU nunca llega a escribir "gpu" de vuelta
+# (colgo, phosh murio, se reinicio a la fuerza), el fusible queda en "cpu" para el PROXIMO arranque.
+# El vigilante externo (t220-gpu-guard, ver instalar.sh) hace la segunda comprobacion, con captura
+# de pantalla real, por si phosh queda vivo pero sin dibujar.
 # El número de card cambia entre arranques (pvr vs t220): buscarlo por driver.
 KMS=""
 for c in /sys/class/drm/card[0-9]; do
@@ -24,7 +28,7 @@ case "$MODO" in gpu|gpu-prueba)
 	export MESA_LOADER_DRIVER_OVERRIDE=zink GALLIUM_DRIVER=zink
 	unset LIBGL_ALWAYS_SOFTWARE
 	export LD_PRELOAD="$G/libt220gpu.so:$LD_PRELOAD"
-	[ "$MODO" = gpu ] && ( sleep 25; kill -0 $$ 2>/dev/null && pgrep -u "$(id -u)" -x phosh >/dev/null && echo gpu > "$M" ) >/dev/null 2>&1 &
+	[ "$MODO" = gpu ] && ( sleep 35; kill -0 $$ 2>/dev/null && pgrep -u "$(id -u)" -x phosh >/dev/null && echo gpu > "$M" ) >/dev/null 2>&1 &
 	;;
 *)
 	MODO=cpu

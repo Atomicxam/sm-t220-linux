@@ -1,0 +1,12 @@
+#!/bin/sh
+# Sonido de encendido de Corvis: suena una vez por arranque, cuando aparece la pantalla de entrada.
+# Va directo a ALSA porque a esa hora todavía no hay PulseAudio. Silencio de 00:00 a 07:00.
+W=/usr/local/share/t220/encendido.wav; L=/run/t220-encendido.pid; H=/run/t220-encendido.hecho
+[ -e "$H" ] && exit 0; : > "$H"
+[ "$(date +%H)" -lt 7 ] && exit 0
+i=0; while ! pgrep -x phrog >/dev/null; do i=$((i+1)); [ $i -gt 240 ] && exit 0; sleep 0.5; done
+sleep 1.5
+pgrep -x pulseaudio >/dev/null && exit 0
+echo $$ > "$L"; chmod 644 "$L"
+timeout 8 aplay -q -D plughw:0,0 "$W" 2>&1 | logger -t t220-encendido
+rm -f "$L"

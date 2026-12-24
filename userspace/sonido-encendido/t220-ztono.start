@@ -1,0 +1,2 @@
+#!/bin/sh
+/usr/local/bin/t220-encendido >/dev/null 2>&1 &
