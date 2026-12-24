@@ -11,8 +11,8 @@
 #   - /usr/bin/phoc y /usr/local/share/t220-ajustes/usr/bin/phoc: el wrapper
 #     de este mismo directorio (fusible 35 s en vez de 25 s; sin cambios de
 #     comportamiento más allá de eso).
-#   - /var/lib/t220-gpu/modo: si no existe, lo crea en "gpu" (arranca en GPU
-#     por defecto). Si ya existe, NO lo toca (no pisa una decisión manual).
+#   - /var/lib/t220-gpu/modo: queda en "gpu" (arranca en GPU por defecto). El
+#     valor anterior se guarda en el respaldo.
 #   - /lib/modules/$(uname -r)/extra/t220/gpu_busy_percent.ko: instala el
 #     módulo ya compilado (kmod-gpu-busy/gpu_busy_percent.ko, generado con
 #     "make" en ese directorio) + depmod -a.
@@ -56,9 +56,9 @@ echo "1) Wrapper phoc (fusible 35 s)"
 install -m 755 "$D/phoc" /usr/bin/phoc
 install -m 755 "$D/phoc" /usr/local/share/t220-ajustes/usr/bin/phoc
 
-echo "2) Fusible por defecto en gpu (solo si no existe todavía)"
+echo "2) Fusible por defecto en gpu (el valor anterior queda en el respaldo)"
 mkdir -p /var/lib/t220-gpu
-[ -f /var/lib/t220-gpu/modo ] || echo gpu > /var/lib/t220-gpu/modo
+echo gpu > /var/lib/t220-gpu/modo
 
 echo "3) Módulo gpu_busy_percent permanente"
 mkdir -p "$MOD_DIR"
