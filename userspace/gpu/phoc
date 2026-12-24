@@ -1,0 +1,48 @@
+#!/bin/sh
+# t220: phoc sobre el DRM propio (t220-simpledrm). Dos modos para la sesion del usuario:
+#   cpu  renderer pixman, sin GPU (tambien el de la pantalla de entrada, siempre)
+#   gpu  gles2 (zink) sobre el driver libre de la PowerVR
+# Fusible: /var/lib/t220-gpu/modo. En "gpu" se escribe "cpu" antes de partir y vuelve a "gpu" solo si
+# phoc y phosh siguen vivos 25 s despues; "gpu-prueba" no vuelve solo: hay que confirmarlo.
+# El número de card cambia entre arranques (pvr vs t220): buscarlo por driver.
+KMS=""
+for c in /sys/class/drm/card[0-9]; do
+	d=$(basename "$(readlink -f "$c/device/driver" 2>/dev/null)" 2>/dev/null)
+	[ "$d" = "t220-simpledrm" ] && KMS="/dev/dri/$(basename "$c")"
+done
+[ -n "$KMS" ] || KMS=/dev/dri/card0
+export WLR_DRM_DEVICES="$KMS"
+export WLR_NO_HARDWARE_CURSORS=1
+export GLYCIN_DISABLE_SANDBOX=1
+export LD_PRELOAD="/usr/lib/libpixgiro.so:/usr/lib/libnopidfd.so${LD_PRELOAD:+:$LD_PRELOAD}"
+M=/var/lib/t220-gpu/modo; G=/opt/t220-gpu; MODO=cpu
+[ "$(id -un)" != greetd ] && [ -w "$M" ] && [ -r "$G/libt220gpu.so" ] && MODO=$(cat "$M")
+case "$MODO" in gpu|gpu-prueba)
+	echo cpu > "$M"; sync
+	export WLR_RENDERER=gles2 WLR_RENDER_DRM_DEVICE=/dev/dri/renderD128 GSK_RENDERER=vulkan
+	export VK_DRIVER_FILES=$G/icd.json PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1 PVR_T220_ENABLE_RENDER=1
+	export MESA_LOADER_DRIVER_OVERRIDE=zink GALLIUM_DRIVER=zink
+	unset LIBGL_ALWAYS_SOFTWARE
+	export LD_PRELOAD="$G/libt220gpu.so:$LD_PRELOAD"
+	[ "$MODO" = gpu ] && ( sleep 25; kill -0 $$ 2>/dev/null && pgrep -u "$(id -u)" -x phosh >/dev/null && echo gpu > "$M" ) >/dev/null 2>&1 &
+	;;
+*)
+	MODO=cpu
+	export WLR_RENDERER=pixman GSK_RENDERER=cairo LIBGL_ALWAYS_SOFTWARE=1
+	;;
+esac
+{ echo "$(date) phoc $* KMS=$KMS modo=$MODO"; ls -l /sys/class/drm/card*/device/driver; } >> "/var/log/t220-sesion/phoc-$(id -un).log" 2>&1
+# Registro de la sesión del usuario (phoc, gnome-session y phosh heredan esta salida). El saludo ya va a syslog.
+if [ "$(id -un)" != greetd ]; then
+	export G_MESSAGES_DEBUG="phosh-shell phosh-session-manager phosh-session-presence phosh-monitor-manager phosh-splash gnome-session gnome-session-binary"
+	exec >> "/var/log/t220-sesion/sesion-$(id -un).log" 2>&1
+	echo "=== $(date) inicio modo=$MODO, uptime $(cut -d' ' -f1 /proc/uptime)"
+fi
+# La comprobacion de aceleracion de gnome-session prueba GL por su cuenta y falla con zink.
+if [ "$MODO" != cpu ]; then
+	n=$#; while [ "$n" -gt 0 ]; do a=$1; shift; n=$((n-1))
+		case "$a" in *gnome-session\ --session=*) a="${a%%gnome-session --session=*}gnome-session --disable-acceleration-check --session=${a#*--session=}";; esac
+		set -- "$@" "$a"
+	done
+fi
+exec /usr/bin/phoc.real "$@"
