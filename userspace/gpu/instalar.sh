@@ -67,6 +67,7 @@ depmod -a
 grep -qx gpu_busy_percent /etc/modules || echo gpu_busy_percent >> /etc/modules
 
 echo "4) Vigilante externo (t220-gpu-guard)"
+mkdir -p /usr/local/libexec
 install -m 755 "$D/guard.sh" /usr/local/libexec/t220-gpu-guard.sh
 install -m 755 "$D/t220-gpu-guard.initd" /etc/init.d/t220-gpu-guard
 rc-update add t220-gpu-guard default
