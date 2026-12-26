@@ -20,5 +20,12 @@ start_pre() {
 	if [ -e $L ] && [ "$(cat /sys/class/misc/scp/scp_A_status 2>/dev/null)" != "SCP A is ready" ]; then
 		echo 1 > $L || { eerror "el SCP no arranco"; return 1; }
 	fi
+	# Calibracion de fabrica del sensor de luz (Android: /mnt/vendor/nvcfg/sensor/als_cali.json).
+	# El kernel le agrega el panel; debe ir en una sola escritura de 4 bytes.
+	C=/sys/class/sensor/m_als_misc/alscali
+	if [ -w $C ]; then
+		v=$(cat /etc/t220-als-cali 2>/dev/null || echo 997)
+		printf "$(printf '\\%03o\\%03o\\000\\000' $((v & 255)) $((v >> 8 & 255)))" > $C
+	fi
 	return 0
 }

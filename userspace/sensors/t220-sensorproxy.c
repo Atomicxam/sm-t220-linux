@@ -211,9 +211,32 @@ static int sensor_set_enabled(struct mtk_sensor *s, bool on)
 	if (ret)
 		return ret;
 
-	/* <prefix>active enciende la entrega de datos */
+	/*
+	 * <prefix>active enciende la entrega de datos. La luz (alsps.c) espera
+	 * "<handle>,<on>": con un "1" solo no hacia nada y marcaba siempre 0.
+	 */
 	snprintf(attr, sizeof(attr), "%sactive", s->prefix);
-	return sysfs_write(s->misc, attr, on ? "1" : "0");
+	if (s->handle == ID_LIGHT)
+		snprintf(buf, sizeof(buf), "%d,%d", s->handle, on ? 1 : 0);
+	else
+		snprintf(buf, sizeof(buf), "%d", on ? 1 : 0);
+	return sysfs_write(s->misc, attr, buf);
+}
+
+/* alsactive, al leerlo, entrega el divisor del valor de luz (100 aqui) */
+static double light_div(void)
+{
+	static double div;
+	FILE *f;
+
+	if (div > 0)
+		return div;
+	f = fopen(SYSFS_CLASS "/m_als_misc/alsactive", "re");
+	if (!f || fscanf(f, "%lf", &div) != 1 || div <= 0)
+		div = 1;
+	if (f)
+		fclose(f);
+	return div;
 }
 
 /* ------------------------------------------------------------------ */
@@ -289,9 +312,9 @@ static int on_light_data(sd_event_source *src, int fd, uint32_t revents,
 		if (ev.flush_action != DATA_ACTION)
 			continue;
 
-		lux = ev.word[0];
+		lux = ev.word[0] / light_div();
 		if (opt_debug)
-			fprintf(stderr, "[light] %.0f lux\n", lux);
+			fprintf(stderr, "[light] %.2f lux\n", lux);
 
 		if (lux != light_level) {
 			light_level = lux;
