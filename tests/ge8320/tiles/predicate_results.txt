@@ -1,0 +1,26 @@
+Input commit: c1965639bb2c6f32ec64f02b2d6003926da08206
+Predicate SHA256: e5df82c26211a13988b6a4fedf78513e80c428f92ac909cb3c4cb4ab4022ac5d
+PASS	LOAD/STORE single color	skip
+PASS	scratch partial render	keep
+PASS	barrier store	keep
+PASS	barrier load	keep
+PASS	suspend	keep
+PASS	resume	keep
+PASS	two layers	keep
+PASS	multiple views	keep
+PASS	view 1 only	keep
+PASS	MSAA	keep
+PASS	no color initialization	keep
+PASS	no load state	keep
+PASS	CLEAR	keep
+PASS	DONT_CARE listed	keep
+PASS	two LOAD/STORE attachments	skip
+PASS	second color CLEAR	keep
+PASS	color resolve	keep
+PASS	second color resolve	keep
+PASS	depth retained	keep
+PASS	stencil retained	keep
+PASS	transient depth/stencil	skip
+PASS	EOT attachment missing from LOAD list (audit)	skip
+PASS	EOT count zero (audit)	skip
+23/23 predicate cases passed

@@ -1,0 +1,54 @@
+device=llvmpipe (LLVM 19.1.7, 256 bits) type=4 api=1.4
+RUN legacy empty-full
+PASS legacy empty-full bad_pixels=0 total=4096
+RUN legacy empty-offset
+PASS legacy empty-offset bad_pixels=0 total=16384
+RUN legacy tiny-1-empty
+PASS legacy tiny-1-empty bad_pixels=0 total=1
+RUN legacy tiny-1-clear
+PASS legacy tiny-1-clear bad_pixels=0 total=1
+RUN legacy 15x16-edge
+PASS legacy 15x16-edge bad_pixels=0 total=240
+RUN legacy 16x16-edge
+PASS legacy 16x16-edge bad_pixels=0 total=256
+RUN legacy 17x17-cross
+PASS legacy 17x17-cross bad_pixels=0 total=289
+RUN legacy 31x32-edge
+PASS legacy 31x32-edge bad_pixels=0 total=992
+RUN legacy 32x32-cross
+PASS legacy 32x32-cross bad_pixels=0 total=1024
+RUN legacy 33x33-offset
+PASS legacy 33x33-offset bad_pixels=0 total=1089
+RUN legacy tablet-origin
+PASS legacy tablet-origin bad_pixels=0 total=1072000
+RUN legacy tablet-offset
+PASS legacy tablet-offset bad_pixels=0 total=1072000
+RUN legacy tablet-far-edge
+PASS legacy tablet-far-edge bad_pixels=0 total=1072000
+RUN dynamic empty-full
+PASS dynamic empty-full bad_pixels=0 total=4096
+RUN dynamic empty-offset
+PASS dynamic empty-offset bad_pixels=0 total=16384
+RUN dynamic tiny-1-empty
+PASS dynamic tiny-1-empty bad_pixels=0 total=1
+RUN dynamic tiny-1-clear
+PASS dynamic tiny-1-clear bad_pixels=0 total=1
+RUN dynamic 15x16-edge
+PASS dynamic 15x16-edge bad_pixels=0 total=240
+RUN dynamic 16x16-edge
+PASS dynamic 16x16-edge bad_pixels=0 total=256
+RUN dynamic 17x17-cross
+PASS dynamic 17x17-cross bad_pixels=0 total=289
+RUN dynamic 31x32-edge
+PASS dynamic 31x32-edge bad_pixels=0 total=992
+RUN dynamic 32x32-cross
+PASS dynamic 32x32-cross bad_pixels=0 total=1024
+RUN dynamic 33x33-offset
+PASS dynamic 33x33-offset bad_pixels=0 total=1089
+RUN dynamic tablet-origin
+PASS dynamic tablet-origin bad_pixels=0 total=1072000
+RUN dynamic tablet-offset
+PASS dynamic tablet-offset bad_pixels=0 total=1072000
+RUN dynamic tablet-far-edge
+PASS dynamic tablet-far-edge bad_pixels=0 total=1072000
+26 cases passed; dynamic rendering supported

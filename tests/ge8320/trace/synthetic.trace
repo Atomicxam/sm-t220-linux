@@ -1,0 +1,11 @@
+1000 flush mode=fence fence_fd=5 dt_us=120
+1300 atomic_commit fence_fd=5 add_rc=0 flags_in=0x200 flags_out=0x200 n_flushes_desde_ultimo_commit=1
+1500 atomic_commit_result ret=0 dt_us=200
+17500 flush mode=fence fence_fd=6 dt_us=108
+17700 atomic_commit fence_fd=6 add_rc=0 flags_in=0x200 flags_out=0x200 n_flushes_desde_ultimo_commit=1
+18000 atomic_commit_result ret=0 dt_us=230
+35000 flush mode=fence fence_fd=7 dt_us=125
+35200 atomic_commit fence_fd=7 add_rc=-12 flags_in=0x200 flags_out=0x200 n_flushes_desde_ultimo_commit=1
+37000 atomic_commit fallback_wait ret=0 dt_us=1780
+37010 DEGRADE no se pudo adjuntar IN_FENCE_FD
+37200 atomic_commit_result ret=0 dt_us=180

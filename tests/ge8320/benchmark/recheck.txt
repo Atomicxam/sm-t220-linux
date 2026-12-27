@@ -1,0 +1,15 @@
+test_aggregate (test_benchmark_capture.TestCapture.test_aggregate) ... ok
+test_env (test_benchmark_capture.TestCapture.test_env) ... ok
+test_fake_process_capture (test_benchmark_capture.TestCapture.test_fake_process_capture) ... ok
+test_filter_software (test_benchmark_capture.TestCapture.test_filter_software) ... ok
+test_gl_parse (test_benchmark_capture.TestCapture.test_gl_parse) ... ok
+test_icd_hash (test_benchmark_capture.TestCapture.test_icd_hash) ... ok
+test_plan (test_benchmark_capture.TestCapture.test_plan) ... ok
+test_telemetry_fake (test_benchmark_capture.TestCapture.test_telemetry_fake) ... ok
+test_timeout_fake (test_benchmark_capture.TestCapture.test_timeout_fake) ... ok
+test_vk_parse (test_benchmark_capture.TestCapture.test_vk_parse) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 0.206s
+
+OK

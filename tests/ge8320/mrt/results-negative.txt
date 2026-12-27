@@ -1,0 +1,4 @@
+device=llvmpipe (LLVM 19.1.7, 256 bits) type=4 api=1.4
+RUN legacy load-load-empty
+first mismatch MRT1 (0,0) expected 255,255,255,255 got 0,0,0,0
+FAIL legacy load-load-empty bad=4096 undefined_skipped=0 defined_checked=8192

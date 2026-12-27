@@ -1,0 +1,66 @@
+fast: rc=0 adds=1 waits=0 commits=1 wait_before_commit=0 closed=1 status_calls=0
+[t220gpu-a2] no se pudo adjuntar IN_FENCE_FD (wait=0) -- cayendo a glFinish el resto de la sesion
+missing: rc=0 adds=0 waits=1 commits=1 wait_before_commit=1 closed=1 status_calls=0
+[t220gpu-a2] no se pudo adjuntar IN_FENCE_FD (wait=0) -- cayendo a glFinish el resto de la sesion
+addfail: rc=0 adds=1 waits=1 commits=1 wait_before_commit=1 closed=1 status_calls=0
+[t220gpu-a2] no se pudo adjuntar IN_FENCE_FD (wait=-110) -- cayendo a glFinish el resto de la sesion
+timeout: rc=-110 adds=0 waits=1 commits=0 wait_before_commit=0 closed=1 status_calls=0
+[t220gpu-a2] no se pudo adjuntar IN_FENCE_FD (wait=-5) -- cayendo a glFinish el resto de la sesion
+pollerr: rc=-5 adds=1 waits=1 commits=0 wait_before_commit=0 closed=1 status_calls=0
+[t220gpu-a2] no se pudo adjuntar IN_FENCE_FD (wait=-5) -- cayendo a glFinish el resto de la sesion
+invalid: rc=-5 adds=1 waits=1 commits=0 wait_before_commit=0 closed=1 status_calls=0
+[t220gpu-a2] no se pudo adjuntar IN_FENCE_FD (wait=0) -- cayendo a glFinish el resto de la sesion
+interrupted: rc=0 adds=1 waits=2 commits=1 wait_before_commit=2 closed=1 status_calls=0
+[t220gpu-a2] no se pudo adjuntar IN_FENCE_FD (wait=-5) -- cayendo a glFinish el resto de la sesion
+hup: rc=-5 adds=1 waits=1 commits=0 wait_before_commit=0 closed=1 status_calls=0
+[t220gpu-a2] no se pudo adjuntar IN_FENCE_FD (wait=-9) -- cayendo a glFinish el resto de la sesion
+syscallerr: rc=-9 adds=1 waits=1 commits=0 wait_before_commit=0 closed=1 status_calls=0
+empty: rc=0 adds=0 waits=0 commits=1 wait_before_commit=0 closed=1 status_calls=0
+[t220gpu-a2] no se pudo adjuntar IN_FENCE_FD (wait=0) -- cayendo a glFinish el resto de la sesion
+statuserror: rc=0 adds=1 waits=1 commits=1 wait_before_commit=1 closed=1 status_calls=0
+[t220gpu-a2] no se pudo adjuntar IN_FENCE_FD (wait=0) -- cayendo a glFinish el resto de la sesion
+statusioctl: rc=0 adds=1 waits=1 commits=1 wait_before_commit=1 closed=1 status_calls=0
+[t220gpu-a2] no se pudo adjuntar IN_FENCE_FD (wait=0) -- cayendo a glFinish el resto de la sesion
+statuszero: rc=0 adds=1 waits=1 commits=1 wait_before_commit=1 closed=1 status_calls=0
+[t220gpu-a2] no se pudo adjuntar IN_FENCE_FD (wait=0) -- cayendo a glFinish el resto de la sesion
+statuslarge: rc=0 adds=1 waits=1 commits=1 wait_before_commit=1 closed=1 status_calls=0
+testonly: rc=0 adds=0 waits=0 commits=1 wait_before_commit=0 closed=1 status_calls=0
+modesettimeout: rc=0 adds=0 waits=0 commits=1 wait_before_commit=0 closed=1 status_calls=0
+multiplane: rc=0 adds=1 waits=0 commits=1 wait_before_commit=0 closed=1 status_calls=0
+singleplane: rc=0 adds=1 waits=0 commits=1 wait_before_commit=0 closed=1 status_calls=0
+replacement: old_closed=1 new_closed=1
+v1 9/19
+fast: rc=0 adds=1 waits=0 commits=1 wait_before_commit=0 closed=1 status_calls=0
+[t220gpu-a2] no se pudo adjuntar IN_FENCE_FD (wait=0) -- cayendo a glFinish el resto de la sesion
+missing: rc=0 adds=0 waits=1 commits=1 wait_before_commit=1 closed=1 status_calls=2
+[t220gpu-a2] no se pudo adjuntar IN_FENCE_FD (wait=0) -- cayendo a glFinish el resto de la sesion
+addfail: rc=0 adds=1 waits=1 commits=1 wait_before_commit=1 closed=1 status_calls=2
+[t220gpu-a2] no se pudo adjuntar IN_FENCE_FD (wait=-110) -- cayendo a glFinish el resto de la sesion
+timeout: rc=-110 adds=0 waits=1 commits=0 wait_before_commit=0 closed=1 status_calls=0
+[t220gpu-a2] no se pudo adjuntar IN_FENCE_FD (wait=-5) -- cayendo a glFinish el resto de la sesion
+pollerr: rc=-5 adds=1 waits=1 commits=0 wait_before_commit=0 closed=1 status_calls=0
+[t220gpu-a2] no se pudo adjuntar IN_FENCE_FD (wait=-5) -- cayendo a glFinish el resto de la sesion
+invalid: rc=-5 adds=1 waits=1 commits=0 wait_before_commit=0 closed=1 status_calls=0
+[t220gpu-a2] no se pudo adjuntar IN_FENCE_FD (wait=0) -- cayendo a glFinish el resto de la sesion
+interrupted: rc=0 adds=1 waits=2 commits=1 wait_before_commit=2 closed=1 status_calls=2
+[t220gpu-a2] no se pudo adjuntar IN_FENCE_FD (wait=-5) -- cayendo a glFinish el resto de la sesion
+hup: rc=-5 adds=1 waits=1 commits=0 wait_before_commit=0 closed=1 status_calls=0
+[t220gpu-a2] no se pudo adjuntar IN_FENCE_FD (wait=-9) -- cayendo a glFinish el resto de la sesion
+syscallerr: rc=-9 adds=1 waits=1 commits=0 wait_before_commit=0 closed=1 status_calls=0
+empty: rc=0 adds=0 waits=0 commits=1 wait_before_commit=0 closed=1 status_calls=0
+[t220gpu-a2] no se pudo adjuntar IN_FENCE_FD (wait=-5) -- cayendo a glFinish el resto de la sesion
+statuserror: rc=-5 adds=1 waits=1 commits=0 wait_before_commit=0 closed=1 status_calls=2
+[t220gpu-a2] no se pudo adjuntar IN_FENCE_FD (wait=-25) -- cayendo a glFinish el resto de la sesion
+statusioctl: rc=-25 adds=1 waits=1 commits=0 wait_before_commit=0 closed=1 status_calls=1
+[t220gpu-a2] no se pudo adjuntar IN_FENCE_FD (wait=-5) -- cayendo a glFinish el resto de la sesion
+statuszero: rc=-5 adds=1 waits=1 commits=0 wait_before_commit=0 closed=1 status_calls=1
+[t220gpu-a2] no se pudo adjuntar IN_FENCE_FD (wait=-5) -- cayendo a glFinish el resto de la sesion
+statuslarge: rc=-5 adds=1 waits=1 commits=0 wait_before_commit=0 closed=1 status_calls=1
+testonly: rc=0 adds=0 waits=1 commits=1 wait_before_commit=1 closed=1 status_calls=2
+[t220gpu-a2] valla de test/modeset sin completar (wait=-110) -- cayendo a glFinish el resto de la sesion
+modesettimeout: rc=-110 adds=0 waits=1 commits=0 wait_before_commit=0 closed=1 status_calls=0
+[t220gpu-a2] no se pudo adjuntar IN_FENCE_FD (wait=0) -- cayendo a glFinish el resto de la sesion
+multiplane: rc=0 adds=0 waits=1 commits=1 wait_before_commit=1 closed=1 status_calls=2
+singleplane: rc=0 adds=1 waits=0 commits=1 wait_before_commit=0 closed=1 status_calls=0
+replacement: old_closed=1 new_closed=1
+v2 19/19

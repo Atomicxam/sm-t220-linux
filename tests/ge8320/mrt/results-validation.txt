@@ -1,0 +1,95 @@
+[Vulkan Loader] LAYER:          Searching for implicit layer manifest files
+[Vulkan Loader] LAYER:             In following locations:
+[Vulkan Loader] LAYER:                [home]/.config/vulkan/implicit_layer.d
+[Vulkan Loader] LAYER:                /etc/xdg/vulkan/implicit_layer.d
+[Vulkan Loader] LAYER:                /etc/vulkan/implicit_layer.d
+[Vulkan Loader] LAYER:                [home]/.local/share/vulkan/implicit_layer.d
+[Vulkan Loader] LAYER:                /usr/local/share/vulkan/implicit_layer.d
+[Vulkan Loader] LAYER:                /usr/share/vulkan/implicit_layer.d
+[Vulkan Loader] LAYER:             Found no files
+[Vulkan Loader] LAYER:          Searching for explicit layer manifest files
+[Vulkan Loader] LAYER:             In following locations:
+[Vulkan Loader] LAYER:                [lab]/mrt/../visual/validation-local
+[Vulkan Loader] LAYER:             Found the following files:
+[Vulkan Loader] LAYER:                [lab]/mrt/../visual/validation-local/VkLayer_khronos_validation.json
+[Vulkan Loader] WARNING | LAYER: env var 'VK_INSTANCE_LAYERS' defined and adding layers "VK_LAYER_KHRONOS_validation"
+[Vulkan Loader] WARNING | LAYER: env var 'VK_INSTANCE_LAYERS' defined and adding layers "VK_LAYER_KHRONOS_validation"
+[Vulkan Loader] DEBUG | LAYER:  Loading layer library [lab]/visual/validation-root/usr/lib/x86_64-linux-gnu/libVkLayer_khronos_validation.so
+[Vulkan Loader] INFO | LAYER:   Insert instance layer "VK_LAYER_KHRONOS_validation" ([lab]/visual/validation-root/usr/lib/x86_64-linux-gnu/libVkLayer_khronos_validation.so)
+[Vulkan Loader] LAYER:          vkCreateInstance layer callstack setup to:
+[Vulkan Loader] LAYER:             <Application>
+[Vulkan Loader] LAYER:               ||
+[Vulkan Loader] LAYER:             <Loader>
+[Vulkan Loader] LAYER:               ||
+[Vulkan Loader] LAYER:             VK_LAYER_KHRONOS_validation
+[Vulkan Loader] LAYER:                     Type: Explicit
+[Vulkan Loader] LAYER:                     Enabled By: Environment Variable VK_INSTANCE_LAYERS
+[Vulkan Loader] LAYER:                     Manifest: [lab]/mrt/../visual/validation-local/VkLayer_khronos_validation.json
+[Vulkan Loader] LAYER:                     Library:  [lab]/visual/validation-root/usr/lib/x86_64-linux-gnu/libVkLayer_khronos_validation.so
+[Vulkan Loader] LAYER:               ||
+[Vulkan Loader] LAYER:             <Drivers>
+[Vulkan Loader] INFO | LAYER:   Inserted device layer "VK_LAYER_KHRONOS_validation" ([lab]/visual/validation-root/usr/lib/x86_64-linux-gnu/libVkLayer_khronos_validation.so)
+[Vulkan Loader] DRIVER:         vkCreateDevice layer callstack setup to:
+[Vulkan Loader] DRIVER:            <Application>
+[Vulkan Loader] DRIVER:              ||
+[Vulkan Loader] DRIVER:            <Loader>
+[Vulkan Loader] DRIVER:              ||
+[Vulkan Loader] LAYER:             VK_LAYER_KHRONOS_validation
+[Vulkan Loader] LAYER:                     Type: Explicit
+[Vulkan Loader] LAYER:                     Enabled By: Environment Variable VK_INSTANCE_LAYERS
+[Vulkan Loader] LAYER:                     Manifest: [lab]/mrt/../visual/validation-local/VkLayer_khronos_validation.json
+[Vulkan Loader] LAYER:                     Library:  [lab]/visual/validation-root/usr/lib/x86_64-linux-gnu/libVkLayer_khronos_validation.so
+[Vulkan Loader] LAYER:               ||
+[Vulkan Loader] DRIVER:            <Device>
+[Vulkan Loader] DRIVER:                Using "llvmpipe (LLVM 19.1.7, 256 bits)" with driver: "[lab]/visual/lvp-root/usr/lib/x86_64-linux-gnu/libvulkan_lvp.so"
+device=llvmpipe (LLVM 19.1.7, 256 bits) type=4 api=1.4
+RUN legacy load-load-empty
+PASS legacy load-load-empty bad=0 undefined_skipped=0 defined_checked=8192
+RUN legacy load-load-offset-empty
+PASS legacy load-load-offset-empty bad=0 undefined_skipped=0 defined_checked=32768
+RUN legacy load-load-draw
+PASS legacy load-load-draw bad=0 undefined_skipped=0 defined_checked=8192
+RUN legacy load-load-masked
+PASS legacy load-load-masked bad=0 undefined_skipped=0 defined_checked=8192
+RUN legacy load-clear-empty
+PASS legacy load-clear-empty bad=0 undefined_skipped=0 defined_checked=32768
+RUN legacy load-clear-draw
+PASS legacy load-clear-draw bad=0 undefined_skipped=0 defined_checked=32768
+RUN legacy load-clear-masked
+PASS legacy load-clear-masked bad=0 undefined_skipped=0 defined_checked=8192
+RUN legacy clear-load-draw
+PASS legacy clear-load-draw bad=0 undefined_skipped=0 defined_checked=2178
+RUN legacy load-dontcare-draw
+PASS legacy load-dontcare-draw bad=0 undefined_skipped=3659 defined_checked=4533
+RUN legacy load-dontcare-offset
+PASS legacy load-dontcare-offset bad=0 undefined_skipped=16129 defined_checked=16639
+RUN legacy load-load-tiny
+PASS legacy load-load-tiny bad=0 undefined_skipped=0 defined_checked=2
+RUN legacy load-load-tablet
+PASS legacy load-load-tablet bad=0 undefined_skipped=0 defined_checked=2144000
+RUN dynamic load-load-empty
+PASS dynamic load-load-empty bad=0 undefined_skipped=0 defined_checked=8192
+RUN dynamic load-load-offset-empty
+PASS dynamic load-load-offset-empty bad=0 undefined_skipped=0 defined_checked=32768
+RUN dynamic load-load-draw
+PASS dynamic load-load-draw bad=0 undefined_skipped=0 defined_checked=8192
+RUN dynamic load-load-masked
+PASS dynamic load-load-masked bad=0 undefined_skipped=0 defined_checked=8192
+RUN dynamic load-clear-empty
+PASS dynamic load-clear-empty bad=0 undefined_skipped=0 defined_checked=32768
+RUN dynamic load-clear-draw
+PASS dynamic load-clear-draw bad=0 undefined_skipped=0 defined_checked=32768
+RUN dynamic load-clear-masked
+PASS dynamic load-clear-masked bad=0 undefined_skipped=0 defined_checked=8192
+RUN dynamic clear-load-draw
+PASS dynamic clear-load-draw bad=0 undefined_skipped=0 defined_checked=2178
+RUN dynamic load-dontcare-draw
+PASS dynamic load-dontcare-draw bad=0 undefined_skipped=3659 defined_checked=4533
+RUN dynamic load-dontcare-offset
+PASS dynamic load-dontcare-offset bad=0 undefined_skipped=16129 defined_checked=16639
+RUN dynamic load-load-tiny
+PASS dynamic load-load-tiny bad=0 undefined_skipped=0 defined_checked=2
+RUN dynamic load-load-tablet
+[Vulkan Loader] DEBUG | LAYER:  Unloading layer library [lab]/visual/validation-root/usr/lib/x86_64-linux-gnu/libVkLayer_khronos_validation.so
+PASS dynamic load-load-tablet bad=0 undefined_skipped=0 defined_checked=2144000
+24 MRT cases passed; dynamic rendering supported

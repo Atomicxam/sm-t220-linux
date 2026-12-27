@@ -1,0 +1,49 @@
+{
+  "counts": {
+    "add_property_failures": 1,
+    "atomic_commit_results": 3,
+    "commit_successes": 3,
+    "degradations": 1,
+    "fallback_waits": 1,
+    "fences_created": 3,
+    "parsed_lines": 11
+  },
+  "timings": {
+    "commit_success": {
+      "n": 3,
+      "p50_ms": 0.2,
+      "p95_ms": 0.23,
+      "p99_ms": 0.23,
+      "max_ms": 0.23,
+      "mean_ms": 0.203
+    },
+    "fallback_fence_wait": {
+      "n": 1,
+      "p50_ms": 1.78,
+      "p95_ms": 1.78,
+      "p99_ms": 1.78,
+      "max_ms": 1.78,
+      "mean_ms": 1.78
+    },
+    "flush_fence": {
+      "n": 3,
+      "p50_ms": 0.12,
+      "p95_ms": 0.125,
+      "p99_ms": 0.125,
+      "max_ms": 0.125,
+      "mean_ms": 0.118
+    },
+    "successful_commit_completion_interval": {
+      "n": 2,
+      "p50_ms": 16.5,
+      "p95_ms": 19.2,
+      "p99_ms": 19.2,
+      "max_ms": 19.2,
+      "mean_ms": 17.85
+    }
+  },
+  "hwr_delta": 1,
+  "warnings": [
+    "Commit completion intervals are submission-side timings, NOT panel frame time or displayed FPS. Use one process/session per trace."
+  ]
+}

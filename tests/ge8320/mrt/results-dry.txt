@@ -1,0 +1,14 @@
+Plan: 12 named MRT cases, legacy and dynamic if supported; no Vulkan calls.
+load-load-empty
+load-load-offset-empty
+load-load-draw
+load-load-masked
+load-clear-empty
+load-clear-draw
+load-clear-masked
+clear-load-draw
+load-dontcare-draw
+load-dontcare-offset
+load-load-tiny
+load-load-tablet
+Execution: --software or --confirm-tested-icd DEVICE_PREFIX legacy|dynamic CASE; pin one ICD manifest.

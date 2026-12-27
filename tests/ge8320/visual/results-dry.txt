@@ -1,0 +1,15 @@
+Plan: 13 named cases, legacy and dynamic if supported; no Vulkan calls.
+empty-full
+empty-offset
+tiny-1-empty
+tiny-1-clear
+15x16-edge
+16x16-edge
+17x17-cross
+31x32-edge
+32x32-cross
+33x33-offset
+tablet-origin
+tablet-offset
+tablet-far-edge
+Execution: --software or --confirm-tested-icd DEVICE_PREFIX legacy|dynamic CASE; pin one ICD manifest.

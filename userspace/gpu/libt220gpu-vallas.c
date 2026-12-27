@@ -49,6 +49,7 @@
 #include <unistd.h>
 #include <pthread.h>
 #include <sys/ioctl.h>
+#include <linux/sync_file.h>
 
 /* ---------- identico al shim original: deteccion de driver y de proceso ---------- */
 struct t220_ver { int a, b, c; size_t nl; char *n; size_t dl; char *d; size_t el; char *e; };
@@ -482,6 +483,7 @@ typedef struct {
 
 static int in_fence_prop_id = -2; /* -2 = sin buscar, -1 = buscado y no existe, >=0 = id */
 static uint32_t in_fence_plane_id = 0;
+static int in_fence_drm_fd = -1;
 
 static void find_in_fence_prop(int fd)
 {
@@ -500,11 +502,19 @@ static void find_in_fence_prop(int fd)
       fprop = dlsym(RTLD_NEXT, "drmModeFreeProperty");
    }
    in_fence_prop_id = -1;
+   in_fence_drm_fd = fd;
+   in_fence_plane_id = 0;
    if (!gpr || !gop || !gprop)
       return;
    t220_planeres *pr = gpr(fd);
    if (!pr)
       return;
+   if (pr->count_planes != 1) {
+      if (fpr)
+         fpr(pr);
+      tlog("in_fence_fd_prop ambiguous plane count");
+      return;
+   }
    for (uint32_t i = 0; i < pr->count_planes && in_fence_prop_id == -1; i++) {
       uint32_t pid = pr->planes[i];
       t220_objprops *op = gop(fd, pid, T220_DRM_MODE_OBJECT_PLANE);
@@ -539,6 +549,52 @@ int drmModeAtomicAddProperty(drmModeAtomicReqPtr req, uint32_t object_id, uint32
    return r ? r(req, object_id, property_id, value) : -ENOSYS;
 }
 
+static int check_fence_status(int fd)
+{
+   struct sync_file_info info = {0};
+   if (ioctl(fd, SYNC_IOC_FILE_INFO, &info) < 0)
+      return -errno;
+   uint32_t count = info.num_fences;
+   if (count == 0 || count > 256)
+      return -EIO;
+   struct sync_fence_info *fences = calloc(count, sizeof(*fences));
+   if (!fences)
+      return -ENOMEM;
+   memset(&info, 0, sizeof(info));
+   info.num_fences = count;
+   info.sync_fence_info = (uint64_t)(uintptr_t)fences;
+   int ret = ioctl(fd, SYNC_IOC_FILE_INFO, &info);
+   int result = ret < 0 ? -errno : 0;
+   if (!result && (info.num_fences != count || info.status != 1))
+      result = -EIO;
+   for (uint32_t i = 0; !result && i < count; i++)
+      if (fences[i].status != 1)
+         result = -EIO;
+   free(fences);
+   return result;
+}
+
+static int wait_fallback_fence(int fd)
+{
+   const long deadline = now_us() + 2000000L;
+   for (;;) {
+      long remaining = deadline - now_us();
+      if (remaining <= 0)
+         return -ETIMEDOUT;
+      struct pollfd p = { .fd = fd, .events = POLLIN };
+      int ret = poll(&p, 1, (int)((remaining + 999) / 1000));
+      if (ret < 0 && errno == EINTR)
+         continue;
+      if (ret < 0)
+         return -errno;
+      if (ret == 0)
+         return -ETIMEDOUT;
+      if ((p.revents & (POLLERR | POLLHUP | POLLNVAL)) || !(p.revents & POLLIN))
+         return -EIO;
+      return check_fence_status(fd);
+   }
+}
+
 int drmModeAtomicCommit(int fd, drmModeAtomicReqPtr req, uint32_t flags, void *user_data)
 {
    static int (*r)(int, drmModeAtomicReqPtr, uint32_t, void *);
@@ -558,33 +614,24 @@ int drmModeAtomicCommit(int fd, drmModeAtomicReqPtr req, uint32_t flags, void *u
     * valla pendiente, se espera de verdad con poll() (como un glFinish, pero solo en este commit
     * raro) y se cierra, y el commit se manda tal cual wlroots lo pidio. */
    if (flags & (T220_DRM_MODE_ATOMIC_TEST_ONLY | T220_DRM_MODE_ATOMIC_ALLOW_MODESET)) {
-      /* Corregido tras revision de Corvis (25-dic): un poll() con tope (500 ms) podia vencer o
-       * fallar y el commit se mandaba IGUAL sin haber esperado de verdad -- inseguro. Aqui nunca
-       * se manda la valla al kernel (TEST_ONLY/modeset son deliberadamente bloqueantes en
-       * wlroots y no tienen manejo de EBUSY), asi que directamente se hace un glFinish real
-       * (bloqueo garantizado, sin tope) antes de soltar el fd. Es el equivalente exacto de
-       * "modo finish" pero solo para este commit raro -- nunca para los cuadros normales.
-       * Nota (tambien de la revision): si un commit de prueba (direct-scanout de una app
-       * fullscreen, ver src/output.c de phoc) precede al commit real del mismo cuadro, esta
-       * espera consume la valla que el commit real hubiera usado: ese caso puntual pierde la
-       * ganancia (sigue esperando, solo que aqui en vez de en el commit real), pero sigue
-       * siendo 100% seguro. No afecta el escritorio compuesto normal (redim/desliza), que nunca
-       * pasa por TEST_ONLY (confirmado leyendo src/output.c: el render normal va directo a
-       * wlr_output_commit_state sin wlr_output_test_state previo). */
-      if (pending_fence_fd >= 0) {
-         long t0 = now_us();
-         if (p_glFinish_real)
-            p_glFinish_real();
-         tlog("atomic_commit test_or_modeset flags=0x%x glFinish_real_dt_us=%ld (en vez de poll)",
-              flags, now_us() - t0);
-         close(pending_fence_fd);
-         pending_fence_fd = -1;
-      }
+      int fence = pending_fence_fd;
+      pending_fence_fd = -1;
       flushes_since_commit = 0;
+      if (fence >= 0) {
+         long started = now_us();
+         int waited = wait_fallback_fence(fence);
+         close(fence);
+         tlog("atomic_commit test_or_modeset fence_wait ret=%d dt_us=%ld", waited, now_us() - started);
+         if (waited < 0) {
+            degrade_once("valla de test/modeset sin completar (wait=%d)", waited);
+            errno = -waited;
+            return waited;
+         }
+      }
       return r ? r(fd, req, flags, user_data) : -ENOSYS;
    }
 
-   if (in_fence_prop_id == -2)
+   if (in_fence_prop_id == -2 || in_fence_drm_fd != fd)
       find_in_fence_prop(fd);
 
    int fence = pending_fence_fd;
@@ -592,15 +639,30 @@ int drmModeAtomicCommit(int fd, drmModeAtomicReqPtr req, uint32_t flags, void *u
    pending_fence_fd = -1; /* consumido por este commit, se cierra abajo pase lo que pase */
    flushes_since_commit = 0;
    uint32_t real_flags = flags;
+   int fence_attached = 0;
    if (fence >= 0 && in_fence_prop_id >= 0) {
       int rc = drmModeAtomicAddProperty(req, in_fence_plane_id, (uint32_t)in_fence_prop_id, (uint64_t)fence);
-      if (rc >= 0)
+      if (rc >= 0) {
          real_flags |= T220_DRM_MODE_ATOMIC_NONBLOCK;
+         fence_attached = 1;
+      }
       tlog("atomic_commit fence_fd=%d add_rc=%d flags_in=0x%x flags_out=0x%x n_flushes_desde_ultimo_commit=%d",
            fence, rc, flags, real_flags, n_flushes);
    } else {
       tlog("atomic_commit sin_valla_o_sin_prop fence_fd=%d prop_id=%d n_flushes_desde_ultimo_commit=%d",
            fence, in_fence_prop_id, n_flushes);
+   }
+   if (fence >= 0 && !fence_attached) {
+      long started = now_us();
+      int waited = wait_fallback_fence(fence);
+      tlog("atomic_commit fallback_wait ret=%d dt_us=%ld", waited, now_us() - started);
+      close(fence);
+      fence = -1;
+      degrade_once("no se pudo adjuntar IN_FENCE_FD (wait=%d)", waited);
+      if (waited < 0) {
+         errno = -waited;
+         return waited;
+      }
    }
    long t0 = now_us();
    int ret = r ? r(fd, req, real_flags, user_data) : -ENOSYS;

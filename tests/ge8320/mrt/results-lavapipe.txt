@@ -1,0 +1,50 @@
+device=llvmpipe (LLVM 19.1.7, 256 bits) type=4 api=1.4
+RUN legacy load-load-empty
+PASS legacy load-load-empty bad=0 undefined_skipped=0 defined_checked=8192
+RUN legacy load-load-offset-empty
+PASS legacy load-load-offset-empty bad=0 undefined_skipped=0 defined_checked=32768
+RUN legacy load-load-draw
+PASS legacy load-load-draw bad=0 undefined_skipped=0 defined_checked=8192
+RUN legacy load-load-masked
+PASS legacy load-load-masked bad=0 undefined_skipped=0 defined_checked=8192
+RUN legacy load-clear-empty
+PASS legacy load-clear-empty bad=0 undefined_skipped=0 defined_checked=32768
+RUN legacy load-clear-draw
+PASS legacy load-clear-draw bad=0 undefined_skipped=0 defined_checked=32768
+RUN legacy load-clear-masked
+PASS legacy load-clear-masked bad=0 undefined_skipped=0 defined_checked=8192
+RUN legacy clear-load-draw
+PASS legacy clear-load-draw bad=0 undefined_skipped=0 defined_checked=2178
+RUN legacy load-dontcare-draw
+PASS legacy load-dontcare-draw bad=0 undefined_skipped=3659 defined_checked=4533
+RUN legacy load-dontcare-offset
+PASS legacy load-dontcare-offset bad=0 undefined_skipped=16129 defined_checked=16639
+RUN legacy load-load-tiny
+PASS legacy load-load-tiny bad=0 undefined_skipped=0 defined_checked=2
+RUN legacy load-load-tablet
+PASS legacy load-load-tablet bad=0 undefined_skipped=0 defined_checked=2144000
+RUN dynamic load-load-empty
+PASS dynamic load-load-empty bad=0 undefined_skipped=0 defined_checked=8192
+RUN dynamic load-load-offset-empty
+PASS dynamic load-load-offset-empty bad=0 undefined_skipped=0 defined_checked=32768
+RUN dynamic load-load-draw
+PASS dynamic load-load-draw bad=0 undefined_skipped=0 defined_checked=8192
+RUN dynamic load-load-masked
+PASS dynamic load-load-masked bad=0 undefined_skipped=0 defined_checked=8192
+RUN dynamic load-clear-empty
+PASS dynamic load-clear-empty bad=0 undefined_skipped=0 defined_checked=32768
+RUN dynamic load-clear-draw
+PASS dynamic load-clear-draw bad=0 undefined_skipped=0 defined_checked=32768
+RUN dynamic load-clear-masked
+PASS dynamic load-clear-masked bad=0 undefined_skipped=0 defined_checked=8192
+RUN dynamic clear-load-draw
+PASS dynamic clear-load-draw bad=0 undefined_skipped=0 defined_checked=2178
+RUN dynamic load-dontcare-draw
+PASS dynamic load-dontcare-draw bad=0 undefined_skipped=3659 defined_checked=4533
+RUN dynamic load-dontcare-offset
+PASS dynamic load-dontcare-offset bad=0 undefined_skipped=16129 defined_checked=16639
+RUN dynamic load-load-tiny
+PASS dynamic load-load-tiny bad=0 undefined_skipped=0 defined_checked=2
+RUN dynamic load-load-tablet
+PASS dynamic load-load-tablet bad=0 undefined_skipped=0 defined_checked=2144000
+24 MRT cases passed; dynamic rendering supported

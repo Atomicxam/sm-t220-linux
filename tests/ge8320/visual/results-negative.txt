@@ -1,0 +1,4 @@
+device=llvmpipe (LLVM 19.1.7, 256 bits) type=4 api=1.4
+RUN legacy empty-full
+first mismatch (0,0) expected 0,0,0,0 got 255,255,255,255
+FAIL legacy empty-full bad_pixels=4096 total=4096

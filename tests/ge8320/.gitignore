@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+tile_readback
+tile_readback_v2
+mrt_readback
+*.so

@@ -1,0 +1,13 @@
+test_add_failure (test_trace_report.TestTrace.test_add_failure) ... ok
+test_empty (test_trace_report.TestTrace.test_empty) ... ok
+test_equal_timestamp (test_trace_report.TestTrace.test_equal_timestamp) ... ok
+test_errors (test_trace_report.TestTrace.test_errors) ... ok
+test_modeset_fence_v2 (test_trace_report.TestTrace.test_modeset_fence_v2) ... ok
+test_normal (test_trace_report.TestTrace.test_normal) ... ok
+test_percentiles (test_trace_report.TestTrace.test_percentiles) ... ok
+test_segments (test_trace_report.TestTrace.test_segments) ... ok
+
+----------------------------------------------------------------------
+Ran 8 tests in 0.001s
+
+OK
