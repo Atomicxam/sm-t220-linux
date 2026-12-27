@@ -1,0 +1,17 @@
+#!/bin/sh
+# Guardia de la T220: si el kernel da oops o el sistema se congela, se reinicia sola.
+# Para desactivarla: touch /root/sin-guardia y reiniciar.
+# 1) guardar el registro de la caida anterior
+if [ -n "$(ls -A /sys/fs/pstore 2>/dev/null)" ]; then
+  d=/var/log/pstore/$(date +%F_%H%M%S); mkdir -p "$d"; cp /sys/fs/pstore/* "$d"/
+fi
+[ -e /root/sin-guardia ] && exit 0
+# 2) armar 3 min despues del arranque (evita bucles de reinicio al partir)
+setsid sh -c 'sleep 180
+  [ -e /root/sin-guardia ] && exit 0
+  echo 10 > /proc/sys/kernel/panic
+  echo 1 > /proc/sys/kernel/panic_on_oops
+  # watchdog1 = softdog; watchdog0 es el de hardware y ya lo alimenta el kernel
+  case "$(readlink -f /sys/class/watchdog/watchdog1/device)" in
+    */virtual/*) exec busybox watchdog -F -t 10 -T 90 /dev/watchdog1;;
+  esac' </dev/null >/dev/null 2>&1 &

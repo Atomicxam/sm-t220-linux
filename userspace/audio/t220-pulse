@@ -2,4 +2,7 @@
 # Al volver a entrar quedaba vivo el PulseAudio de la sesión anterior, dueño de la tarjeta: cerrarlo primero.
 pkill -u "$(id -u)" -x pulseaudio; i=0
 while pgrep -u "$(id -u)" -x pulseaudio >/dev/null && [ $i -lt 20 ]; do sleep 0.2; i=$((i+1)); done
+# Si todavía suena el sonido de encendido, esperar a que suelte la tarjeta (máximo 9 s).
+i=0; while [ -e /run/t220-encendido.pid ] && [ $i -lt 45 ]; do sleep 0.2; i=$((i+1)); done
+/usr/local/bin/t220-mic >/dev/null 2>&1
 exec /usr/bin/pulseaudio --start --exit-idle-time=-1

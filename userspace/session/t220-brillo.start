@@ -1,0 +1,4 @@
+#!/bin/sh
+# OpenRC repone el brillo guardado al apagar. Si quedó casi en cero, la pantalla de entrada parece muerta: mínimo 100 de 255.
+for b in /sys/class/backlight/*; do [ "$(cat $b/brightness)" -lt 40 ] && echo 100 > $b/brightness; done
+exit 0
