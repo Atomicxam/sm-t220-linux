@@ -1,0 +1,6 @@
+#!/sbin/openrc-run
+description="GPS de la T220 segun el boton de Ubicacion"
+supervisor=supervise-daemon
+command=/usr/local/sbin/t220-gpsd
+output_log=/var/log/t220-gpsd.log
+error_log=/var/log/t220-gpsd.log

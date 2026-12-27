@@ -1,0 +1,129 @@
+#!/usr/bin/python3 -I
+"""Enciende el GPS (mnld de Android) solo cuando la Ubicacion esta activada en la sesion en uso.
+Publica /run/t220-gps/state.json (satelites y posicion) y NMEA en /run/t220-gps/nmea.sock (para geoclue)."""
+import json, os, re, signal, socket, struct, subprocess, sys, time
+R = '/run/t220-gps'
+SESIONES = {'gnome-shell': '/mnt/gnome/home/user/.config', 'phosh': '/home/user/.config'}
+SIS = {'GP': 'GPS', 'GL': 'GLONASS', 'GA': 'Galileo', 'GB': 'BeiDou', 'BD': 'BeiDou', 'GQ': 'QZSS', 'GI': 'NavIC'}
+SISID = {'1': 'GPS', '2': 'GLONASS', '3': 'Galileo', '4': 'BeiDou', '5': 'QZSS', '6': 'NavIC'}
+A = lambda n: (b'\0' + n).ljust(108, b'\0')
+
+def sesiones():
+    v = set()
+    for p in os.listdir('/proc'):
+        if not p.isdigit(): continue
+        try:
+            if os.stat('/proc/' + p).st_uid != 10000: continue
+            c = open('/proc/%s/comm' % p).read().strip()
+        except OSError: continue
+        if c in SESIONES: v.add(SESIONES[c])
+    return v
+
+cache = {}
+def activada(conf):
+    try: st = os.stat(conf + '/dconf/user'); k = (st.st_ino, st.st_mtime_ns)
+    except OSError: return False
+    if cache.get(conf, (None,))[0] != k:
+        env = dict(os.environ, XDG_CONFIG_HOME=conf, XDG_RUNTIME_DIR=R + '/rt', GSETTINGS_BACKEND='dconf')
+        o = subprocess.run(['gsettings', 'get', 'org.gnome.system.location', 'enabled'], env=env, capture_output=True, text=True)
+        cache[conf] = (k, o.stdout.strip() == 'true')
+    return cache[conf][1]
+
+class Gps:
+    def __init__(s):
+        s.p = None; s.sats = {}; s.usados = {}; s.fix = {}; s.ultimo = 0; s.desde = 0; s.primer = None
+        s.tx = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        s.rx = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM); s.rx.bind(A(b'mtk_mnl2hal')); s.rx.settimeout(0.5)
+    def orden(s, n, extra=b''):
+        try: s.tx.sendto(struct.pack('<ii', 1, n) + extra, A(b'mtk_hal2mnl'))
+        except OSError as e: print('orden', n, e, flush=True)
+    def parte(s):
+        if not os.path.exists('/sys/module/gps_drv'): subprocess.run(['insmod', '/root/gps_drv.ko'])
+        subprocess.run(['pkill', '-x', 'mnld'])
+        s.p = subprocess.Popen(['python3', '-I', '/root/run_mnld.py'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(2); s.orden(101); time.sleep(1); s.orden(102, struct.pack('<f', 0.0))
+        s.desde = s.ultimo = time.time(); s.primer = None
+        print('GPS encendido', flush=True)
+    def para(s):
+        s.orden(103); time.sleep(1)
+        s.p.terminate()
+        try: s.p.wait(5)
+        except subprocess.TimeoutExpired: s.p.kill(); s.p.wait()
+        s.p = None; s.sats = {}; s.usados = {}; s.fix = {}
+        print('GPS apagado', flush=True)
+    def nmea(s, l):
+        cuerpo, _, suma = l[1:].partition('*')
+        x = 0
+        for ch in cuerpo: x ^= ord(ch)
+        try:
+            if int(suma[:2], 16) != x: return False
+        except ValueError: return False
+        f = cuerpo.split(','); t, k = f[0][:2], f[0][2:]; ahora = time.time()
+        try:
+            if k == 'GSV' and t in SIS:
+                d = f[4:]
+                if len(d) % 4 == 1: d = d[:-1]
+                for i in range(0, len(d) - 3, 4):
+                    prn, el, az, cn = d[i:i+4]
+                    if not prn: continue
+                    key = (SIS[t], int(prn)); old = s.sats.get(key)
+                    c = int(float(cn)) if cn else 0
+                    if old and ahora - old['t'] < 0.8: c = max(c, old['cn0'])  # varias bandas
+                    s.sats[key] = {'sis': key[0], 'id': key[1], 'el': int(float(el)) if el else None, 'az': int(float(az)) if az else None, 'cn0': c, 't': ahora}
+            elif k == 'GSA':
+                sis = SISID.get(f[18] if len(f) > 18 else '', SIS.get(t))
+                for p in f[3:15]:
+                    if p: s.usados[(sis, int(p))] = ahora
+            elif k == 'GGA':
+                if f[6] not in ('', '0') and f[2] and f[4]:
+                    g = lambda v, h: (int(float(v) // 100) + (float(v) % 100) / 60) * (-1 if h in 'SW' else 1)
+                    s.fix = {'lat': g(f[2], f[3]), 'lon': g(f[4], f[5]), 'alt': float(f[9] or 0), 'hdop': float(f[8] or 0), 't': ahora}
+                    if s.primer is None: s.primer = int(ahora - s.desde)
+                else: s.fix = {}
+        except (ValueError, IndexError): pass
+        return True
+    def estado(s):
+        ahora = time.time()
+        sats = [dict(v, usado=ahora - s.usados.get(k, 0) < 3) for k, v in s.sats.items() if ahora - v['t'] < 10]
+        for v in sats: del v['t']
+        return {'activo': s.p is not None, 't': ahora, 'desde': s.desde, 'primer_fix_s': s.primer,
+                'fix': s.fix if ahora - s.fix.get('t', 0) < 5 else None, 'sats': sats}
+
+def main():
+    os.makedirs(R + '/rt', exist_ok=True); os.chmod(R, 0o755)
+    sock = R + '/nmea.sock'
+    if os.path.exists(sock): os.unlink(sock)
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); srv.bind(sock); os.chmod(sock, 0o666); srv.listen(8); srv.setblocking(False)
+    g = Gps(); cl = []; rev = pub = 0; quiero = False
+    def fin(*_):
+        if g.p: g.para()
+        sys.exit(0)
+    signal.signal(signal.SIGTERM, fin)
+    while True:
+        ahora = time.time()
+        if ahora - rev >= 2:
+            rev = ahora; quiero = any(activada(c) for c in sesiones())
+            if quiero and not g.p: g.parte()
+            elif not quiero and g.p: g.para()
+            elif g.p and (g.p.poll() is not None or time.time() - g.ultimo > 60):
+                print('sin datos, reinicio mnld', flush=True); g.para(); g.parte()
+        try: cl.append(srv.accept()[0]); cl[-1].setblocking(False)
+        except BlockingIOError: pass
+        if g.p:
+            try:
+                b = g.rx.recv(65536)
+                for m in re.findall(rb'\$G[A-Z]{4},[^\r\n\0]*', b):
+                    l = m.decode('ascii', 'replace')
+                    if not g.nmea(l): continue
+                    g.ultimo = time.time()
+                    for c in cl[:]:
+                        try: c.send((l + '\r\n').encode())
+                        except BlockingIOError: pass
+                        except OSError: c.close(); cl.remove(c)
+            except socket.timeout: pass
+        else: time.sleep(0.5)
+        if time.time() - pub >= 1:
+            pub = time.time()
+            with open(R + '/state.tmp', 'w') as f: json.dump(g.estado(), f)
+            os.chmod(R + '/state.tmp', 0o644); os.replace(R + '/state.tmp', R + '/state.json')
+main()

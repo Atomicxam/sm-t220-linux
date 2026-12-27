@@ -1,0 +1,67 @@
+#!/usr/bin/python3 -I
+"""Satelites: que ve el GPS de la tablet (datos de t220-gpsd)."""
+import json, math, os, time
+os.environ['GSK_RENDERER'] = 'cairo'
+import gi
+gi.require_version('Gtk', '4.0'); gi.require_version('Adw', '1')
+from gi.repository import Adw, Gio, GLib, Gtk
+COL = {'GPS': (0.26, 0.55, 0.96), 'GLONASS': (0.91, 0.30, 0.24), 'Galileo': (0.18, 0.72, 0.42), 'BeiDou': (0.95, 0.66, 0.10), 'QZSS': (0.65, 0.40, 0.85), 'NavIC': (0.1, 0.7, 0.75)}
+datos = {}
+
+def cielo(area, cr, w, h):
+    cx, cy, r = w / 2, h / 2, min(w, h) / 2 - 24
+    fg = area.get_color()
+    cr.set_source_rgba(fg.red, fg.green, fg.blue, 0.3); cr.set_line_width(1)
+    for k in (1, 2 / 3, 1 / 3):
+        cr.arc(cx, cy, r * k, 0, 2 * math.pi); cr.stroke()
+    cr.move_to(cx - r, cy); cr.line_to(cx + r, cy); cr.move_to(cx, cy - r); cr.line_to(cx, cy + r); cr.stroke()
+    cr.set_font_size(14)
+    for t, x, y in (('N', cx - 5, cy - r - 8), ('S', cx - 4, cy + r + 18), ('E', cx + r + 8, cy + 5), ('O', cx - r - 20, cy + 5)):
+        cr.set_source_rgba(fg.red, fg.green, fg.blue, 0.8); cr.move_to(x, y); cr.show_text(t)
+    for s in datos.get('sats', []):
+        if s['el'] is None or s['az'] is None: continue
+        d = r * (90 - s['el']) / 90; a = math.radians(s['az'])
+        x, y = cx + d * math.sin(a), cy - d * math.cos(a)
+        c = COL.get(s['sis'], (0.5, 0.5, 0.5))
+        cr.set_source_rgba(*c, 1 if s['cn0'] else 0.35); cr.arc(x, y, 11 if s['usado'] else 8, 0, 2 * math.pi); cr.fill()
+        if s['usado']:
+            cr.set_source_rgba(fg.red, fg.green, fg.blue, 1); cr.set_line_width(2); cr.arc(x, y, 14, 0, 2 * math.pi); cr.stroke()
+        cr.set_source_rgba(fg.red, fg.green, fg.blue, 0.9); cr.set_font_size(11); cr.move_to(x + 13, y + 4); cr.show_text(str(s['id']))
+
+def activar(app):
+    st = Gio.Settings.new('org.gnome.system.location')
+    win = Adw.ApplicationWindow(application=app, title='Satélites', default_width=800, default_height=900)
+    tv = Adw.ToolbarView(); hb = Adw.HeaderBar(); tv.add_top_bar(hb)
+    sw = Gtk.Switch(valign=Gtk.Align.CENTER, tooltip_text='Ubicación')
+    st.bind('enabled', sw, 'active', Gio.SettingsBindFlags.DEFAULT); hb.pack_end(sw)
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=12, margin_bottom=12, margin_start=16, margin_end=16)
+    tit = Gtk.Label(css_classes=['title-2'], wrap=True); sub = Gtk.Label(wrap=True, justify=Gtk.Justification.CENTER, selectable=False)
+    area = Gtk.DrawingArea(content_height=380, hexpand=True); area.set_draw_func(cielo)
+    lista = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, css_classes=['boxed-list'])
+    nota = Gtk.Label(wrap=True, css_classes=['dim-label'], label='Centro: justo arriba. Borde: horizonte. Anillo: usado para tu posición.\nSeñal (dB-Hz): bajo 20 débil, sobre 35 buena.')
+    for w in (tit, sub, area, nota, lista): box.append(w)
+    sc = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER); sc.set_child(Adw.Clamp(child=box, maximum_size=800)); tv.set_content(sc); win.set_content(tv)
+    def tic():
+        global datos
+        try: datos = json.load(open('/run/t220-gps/state.json'))
+        except (OSError, ValueError): datos = {}
+        sats = sorted(datos.get('sats', []), key=lambda s: (-s['cn0'], s['sis'], s['id']))
+        con = [s for s in sats if s['cn0']]; us = [s for s in sats if s['usado']]; fix = datos.get('fix')
+        if time.time() - datos.get('t', 0) > 10: a, b = 'Servicio GPS detenido', 'No llegan datos de t220-gpsd'
+        elif not datos.get('activo'): a, b = 'GPS apagado', 'Activa la Ubicación con el interruptor de arriba'
+        elif fix:
+            a = '%.5f, %.5f' % (fix['lat'], fix['lon'])
+            b = 'Posición calculada · altura %.0f m · HDOP %.1f · primera en %s s' % (fix['alt'], fix['hdop'], datos.get('primer_fix_s'))
+        else:
+            a, b = 'Buscando posición…', '%d s buscando. Necesita al menos 4 satélites con señal, a cielo abierto.' % (time.time() - datos['desde'])
+        tit.set_label(a); sub.set_label('%s\n%d responden · %d en la lista · %d en uso' % (b, len(con), len(sats), len(us)))
+        lista.remove_all()
+        for s in sats:
+            row = Adw.ActionRow(title='%s %d' % (s['sis'], s['id']), subtitle=('altura %s° · rumbo %s°' % (s['el'], s['az']) if s['el'] is not None else 'sin posición en el cielo') + (' · EN USO' if s['usado'] else ''))
+            bar = Gtk.LevelBar(min_value=0, max_value=50, value=min(s['cn0'], 50), width_request=160, valign=Gtk.Align.CENTER)
+            row.add_suffix(bar); row.add_suffix(Gtk.Label(label=str(s['cn0']) if s['cn0'] else '–', width_chars=3)); lista.append(row)
+        area.queue_draw()
+        return win.get_visible()
+    win.present(); tic(); GLib.timeout_add_seconds(1, tic)
+
+app = Adw.Application(application_id='cl.corvis.Satelites'); app.connect('activate', activar); app.run(None)

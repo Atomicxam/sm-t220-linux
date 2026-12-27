@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Satélites
+Comment=Satélites que ve el GPS
+Exec=/usr/local/bin/t220-satelites
+Icon=find-location-symbolic
+Categories=Utility;
+X-Purism-FormFactor=Workstation;Mobile;

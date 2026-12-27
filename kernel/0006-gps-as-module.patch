@@ -1,0 +1,14 @@
+Cambios para compilar GPS (gps_stp, legacy STP) como modulo, igual que bt/wlan.
+No tocan el kernel instalado (solo se corrio -j10 modules, sin Image.gz/dtbs).
+
+--- a/drivers/misc/mediatek/connectivity/Makefile
++++ b/drivers/misc/mediatek/connectivity/Makefile
+@@
+-# obj-y += gps/
++obj-y += gps/
+
+--- a/drivers/misc/mediatek/connectivity/gps/Makefile
++++ b/drivers/misc/mediatek/connectivity/gps/Makefile
+@@
+-obj-y += $(MODULE_NAME).o
++obj-m += $(MODULE_NAME).o
