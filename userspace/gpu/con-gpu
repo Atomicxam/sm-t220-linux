@@ -1,0 +1,5 @@
+#!/bin/sh
+# corre un programa con la GPU (driver libre en pruebas): con-gpu PROGRAMA
+unset LIBGL_ALWAYS_SOFTWARE
+export VK_DRIVER_FILES=/opt/t220-gpu/icd.json PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1 PVR_T220_ENABLE_RENDER=1 MESA_LOADER_DRIVER_OVERRIDE=zink GALLIUM_DRIVER=zink
+exec "$@"

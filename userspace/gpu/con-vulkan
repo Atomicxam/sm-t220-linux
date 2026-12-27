@@ -1,0 +1,5 @@
+#!/bin/sh
+# app GTK4 dibujada con Vulkan en la GPU: con-vulkan PROGRAMA
+unset LIBGL_ALWAYS_SOFTWARE
+export GSK_RENDERER=vulkan VK_DRIVER_FILES=/opt/t220-gpu/icd.json PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1 PVR_T220_ENABLE_RENDER=1
+exec "$@"

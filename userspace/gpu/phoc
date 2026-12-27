@@ -20,14 +20,17 @@ export WLR_NO_HARDWARE_CURSORS=1
 export GLYCIN_DISABLE_SANDBOX=1
 export LD_PRELOAD="/usr/lib/libpixgiro.so:/usr/lib/libnopidfd.so${LD_PRELOAD:+:$LD_PRELOAD}"
 M=/var/lib/t220-gpu/modo; G=/opt/t220-gpu; MODO=cpu
-[ "$(id -un)" != greetd ] && [ -w "$M" ] && [ -r "$G/libt220gpu.so" ] && MODO=$(cat "$M")
+[ "$(id -un)" != greetd ] && [ "$(id -u)" != 0 ] && [ -w "$M" ] && [ -r "$G/libt220gpu.so" ] && MODO=$(cat "$M")
 case "$MODO" in gpu|gpu-prueba)
 	echo cpu > "$M"; sync
 	export WLR_RENDERER=gles2 WLR_RENDER_DRM_DEVICE=/dev/dri/renderD128 GSK_RENDERER=$(cat /etc/t220-gsk 2>/dev/null || echo cairo)
 	export VK_DRIVER_FILES=$G/icd.json PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1 PVR_T220_ENABLE_RENDER=1
 	export MESA_LOADER_DRIVER_OVERRIDE=zink GALLIUM_DRIVER=zink
 	unset LIBGL_ALWAYS_SOFTWARE
-	export LD_PRELOAD="$G/libt220gpu.so:$LD_PRELOAD"
+	LIB=$G/libt220gpu.so
+	# vallas (Corvis, 25-dic): "siempre" = el escritorio no espera a la GPU; cualquier otro valor = shim anterior
+	[ "$(cat /var/lib/t220-gpu/vallas 2>/dev/null)" = siempre ] && [ -r "$G/libt220gpu-vallas.so" ] && { LIB=$G/libt220gpu-vallas.so; export T220_GPU_MODE=fence; }
+	export LD_PRELOAD="$LIB:$LD_PRELOAD"
 	[ "$MODO" = gpu ] && ( sleep 35; kill -0 $$ 2>/dev/null && pgrep -u "$(id -u)" -x phosh >/dev/null && echo gpu > "$M" ) >/dev/null 2>&1 &
 	;;
 *)
@@ -49,4 +52,15 @@ if [ "$MODO" != cpu ]; then
 		set -- "$@" "$a"
 	done
 fi
+# p3 (25-dic): phoc que no mezcla la region opaca declarada. Fusible de una entrada.
+P3F=/var/lib/t220-gpu/p3
+case "$(cat $P3F 2>/dev/null)" in
+una-vez|siempre)
+	if [ -x /opt/t220-gpu/exp/p3/phoc-p3 ] && [ "$(id -un)" != greetd ] && [ "$MODO" != cpu ]; then
+		[ "$(cat $P3F)" = una-vez ] && { echo no > $P3F; sync; }
+		echo "$(date) phoc-p3 (sin mezcla en lo opaco)" >> /var/log/t220-sesion/phoc-$(id -un).log
+		exec /opt/t220-gpu/exp/p3/phoc-p3 "$@"
+	fi
+	;;
+esac
 exec /usr/bin/phoc.real "$@"

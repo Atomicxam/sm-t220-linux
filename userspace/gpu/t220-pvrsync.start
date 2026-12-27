@@ -1,0 +1,21 @@
+#!/bin/sh
+# Destino: /etc/local.d/t220-pvrsync.start (chmod 755), en las dos
+# raíces (Phosh y /mnt/gnome) y también en /usr/local/share/t220-ajustes, porque cualquier
+# operación apk repone esa copia encima.
+#
+# Por qué: /etc/udev/rules.d/61-t220-gpu.rules pone pvr_sync en 0666, pero el nodo lo crea el
+# módulo antes de que udevd esté escuchando y en algunos arranques la regla no se aplica.
+# Si queda root:root 0600, `user` no puede abrirlo, vkCreateDevice falla con VK_ERROR_UNKNOWN
+# y GNOME/Phosh arrancan sin GPU ("No GPUs found"). Comprobado el 26-dic-2026.
+
+[ -e /dev/pvr_sync ] || exit 0
+
+# Camino limpio: que udev vuelva a aplicar sus propias reglas.
+command -v udevadm >/dev/null 2>&1 && udevadm trigger --subsystem-match=misc >/dev/null 2>&1
+
+# Red de seguridad: si aun así quedó sin permisos, abrirlo igual que pide la regla.
+P=$(stat -c %a /dev/pvr_sync 2>/dev/null)
+[ "$P" = 666 ] || chmod 666 /dev/pvr_sync
+
+logger -t t220-pvrsync "pvr_sync $(stat -c '%U:%G %a' /dev/pvr_sync 2>/dev/null)"
+exit 0

@@ -1,0 +1,364 @@
+diff --git i/src/render.c w/src/render.c
+index 796523e..1bebb56 100644
+--- i/src/render.c
++++ w/src/render.c
+@@ -46,6 +46,7 @@
+ #include <assert.h>
+ #include <drm_fourcc.h>
+ #include <fcntl.h>
++#include <math.h>
+ #include <stdbool.h>
+ #include <stdlib.h>
+ #include <time.h>
+@@ -199,6 +200,224 @@ phoc_renderer_get_property (GObject    *object,
+ }
+ 
+ 
++/*
++ * P3 (2026-12-25): no mezclar lo que la superficie declara opaco.
++ *
++ * El driver PowerVR descarta gratis lo que queda bajo una capa opaca, pero solo si
++ * esa capa se dibujo con el blending apagado.  phoc mezclaba TODO lo ARGB, asi que
++ * ninguna capa tapaba a la de abajo.  Aqui el clip de cada textura se parte en dos:
++ * la region que el cliente declaro opaca (WLR_RENDER_BLEND_MODE_NONE) y el resto
++ * (como siempre).  La imagen no cambia: con alfa 1 y color premultiplicado,
++ * src + dst * (1 - 1) == src, exacto tambien en punto fijo.
++ *
++ * Apagar en caliente: PHOC_SIN_OPACO=1
++ * Contar/espiar regiones opacas: PHOC_OPACO_DEBUG=1 (2 = ademas mira el alfa real
++ * del buffer del cliente cuando es shm).
++ */
++static gboolean
++phoc_opaque_disabled (void)
++{
++  static int disabled = -1;
++
++  if (G_UNLIKELY (disabled < 0)) {
++    const char *env = g_getenv ("PHOC_SIN_OPACO");
++
++    disabled = (env != NULL && *env != '\0' && g_strcmp0 (env, "0") != 0) ? 1 : 0;
++  }
++
++  return disabled == 1;
++}
++
++
++static int
++phoc_opaque_debug (void)
++{
++  static int level = -1;
++
++  if (G_UNLIKELY (level < 0)) {
++    const char *env = g_getenv ("PHOC_OPACO_DEBUG");
++
++    level = (env != NULL && *env != '\0') ? atoi (env) : 0;
++  }
++
++  return level;
++}
++
++
++/*
++ * Lleva surface->opaque_region (coordenadas de la superficie, ya recortada a su
++ * tamano) a pixeles del buffer de salida, con la MISMA cadena que usa
++ * render_surface_iterator() para dst_box (escala de la vista, escala de la salida,
++ * transform de la salida) pero redondeando HACIA ADENTRO, para no reclamar nunca
++ * un pixel que no este cubierto del todo por contenido opaco.
++ *
++ * shrink: ademas suelta una unidad por lado. Hace falta siempre que la textura se
++ * filtre (escala fraccionaria o de vista, viewporter, transform del buffer),
++ * porque una muestra bilineal al lado del borde puede traer un texel translucido.
++ */
++static void
++phoc_opaque_region_for_output (PhocOutput           *output,
++                               struct wlr_surface   *surface,
++                               const struct wlr_box *box,
++                               float                 scale,
++                               gboolean              shrink,
++                               pixman_region32_t    *out)
++{
++  struct wlr_output *wlr_output = output->wlr_output;
++  double s = (double) scale * (double) wlr_output->scale;
++  const pixman_box32_t *rects;
++  int n_rects = 0, ow, oh;
++  enum wl_output_transform transform;
++
++  pixman_region32_init (out);
++
++  if (pixman_region32_empty (&surface->opaque_region))
++    return;
++
++  rects = pixman_region32_rectangles (&surface->opaque_region, &n_rects);
++  for (int i = 0; i < n_rects; i++) {
++    double x1 = rects[i].x1, y1 = rects[i].y1;
++    double x2 = rects[i].x2, y2 = rects[i].y2;
++    int ix1, iy1, ix2, iy2;
++
++    if (shrink) {
++      x1 += 1.0; y1 += 1.0; x2 -= 1.0; y2 -= 1.0;
++      if (x2 <= x1 || y2 <= y1)
++        continue;
++    }
++
++    x1 += box->x; x2 += box->x;
++    y1 += box->y; y2 += box->y;
++
++    ix1 = (int) ceil (x1 * s);
++    iy1 = (int) ceil (y1 * s);
++    ix2 = (int) floor (x2 * s);
++    iy2 = (int) floor (y2 * s);
++    if (ix2 <= ix1 || iy2 <= iy1)
++      continue;
++
++    pixman_region32_union_rect (out, out, ix1, iy1, ix2 - ix1, iy2 - iy1);
++  }
++
++  if (pixman_region32_empty (out))
++    return;
++
++  /* igual que phoc_output_transform_box() hace con dst_box */
++  wlr_output_transformed_resolution (wlr_output, &ow, &oh);
++  transform = wlr_output_transform_invert (wlr_output->transform);
++  wlr_region_transform (out, out, transform, ow, oh);
++}
++
++
++static int64_t
++phoc_region_area (const pixman_region32_t *region)
++{
++  const pixman_box32_t *rects;
++  int n_rects = 0;
++  int64_t area = 0;
++
++  rects = pixman_region32_rectangles ((pixman_region32_t *) region, &n_rects);
++  for (int i = 0; i < n_rects; i++)
++    area += (int64_t) (rects[i].x2 - rects[i].x1) * (rects[i].y2 - rects[i].y1);
++
++  return area;
++}
++
++
++/* Solo para PHOC_OPACO_DEBUG: cuanta superficie ARGB es en realidad opaca. */
++static void
++phoc_opaque_scan_buffer (struct wlr_surface *surface, const char *role)
++{
++  struct wlr_client_buffer *cbuf = surface->buffer;
++  void *data = NULL;
++  uint32_t format = 0;
++  size_t stride = 0;
++  int w, h;
++  int64_t n_trans = 0;
++  uint32_t min_a = 255;
++  int tx1 = INT32_MAX, ty1 = INT32_MAX, tx2 = -1, ty2 = -1;
++
++  if (cbuf == NULL || cbuf->source == NULL) {
++    g_message ("OPACO-SCAN %s: sin buffer de origen", role);
++    return;
++  }
++
++  if (!wlr_buffer_begin_data_ptr_access (cbuf->source, WLR_BUFFER_DATA_PTR_ACCESS_READ,
++                                         &data, &format, &stride)) {
++    g_message ("OPACO-SCAN %s: sin acceso de CPU (dmabuf)", role);
++    return;
++  }
++
++  w = cbuf->source->width;
++  h = cbuf->source->height;
++
++  if (format != DRM_FORMAT_ARGB8888) {
++    g_message ("OPACO-SCAN %s %dx%d: formato 0x%08x (no ARGB8888)", role, w, h, format);
++    wlr_buffer_end_data_ptr_access (cbuf->source);
++    return;
++  }
++
++  for (int y = 0; y < h; y++) {
++    const uint32_t *row = (const uint32_t *) ((const uint8_t *) data + (size_t) y * stride);
++
++    for (int x = 0; x < w; x++) {
++      uint32_t a = row[x] >> 24;
++
++      if (a < 255) {
++        n_trans++;
++        if (a < min_a)
++          min_a = a;
++        if (x < tx1) tx1 = x;
++        if (x > tx2) tx2 = x;
++        if (y < ty1) ty1 = y;
++        if (y > ty2) ty2 = y;
++      }
++    }
++  }
++
++  wlr_buffer_end_data_ptr_access (cbuf->source);
++
++  g_message ("OPACO-SCAN %s %dx%d ARGB8888: a<255 %" G_GINT64_FORMAT "/%" G_GINT64_FORMAT " (%.2f%%)"
++             " minA=%u caja-translucida=%d,%d-%d,%d",
++             role, w, h, n_trans, (int64_t) w * h,
++             100.0 * n_trans / ((double) w * h), min_a, tx1, ty1, tx2, ty2);
++}
++
++
++static void
++phoc_opaque_report (struct wlr_surface      *surface,
++                    const struct wlr_box    *box,
++                    const pixman_region32_t *opaque,
++                    float                    alpha,
++                    float                    scale,
++                    gboolean                 shrink)
++{
++  static gint64 last_scan;
++  static guint objetivo, desde;
++  const char *role = (surface->role && surface->role->name) ? surface->role->name : "?";
++  int64_t area = (int64_t) box->width * box->height;
++  int64_t op = phoc_region_area (opaque);
++
++  g_message ("OPACO %-14s sup=%p buf=%p %4dx%-4d @%4d,%-4d alfa=%.2f escala=%.2f recorte=%d "
++             "opaco=%" G_GINT64_FORMAT "/%" G_GINT64_FORMAT " (%.0f%%) declarado=%" G_GINT64_FORMAT "",
++             role, (void *) surface, (void *) surface->buffer,
++             box->width, box->height, box->x, box->y, alpha, scale, shrink,
++             op, area, area ? 100.0 * op / area : 0.0,
++             phoc_region_area (&surface->opaque_region));
++
++  /* rota el muestreo por la posicion de la superficie dentro del cuadro, si no
++   * siempre cae en la primera (el fondo de pantalla). */
++  desde++;
++  if (phoc_opaque_debug () > 1 &&
++      g_get_monotonic_time () - last_scan > 700000 && desde > objetivo) {
++    last_scan = g_get_monotonic_time ();
++    desde = 0;
++    objetivo = (objetivo + 1) % 7;
++    phoc_opaque_scan_buffer (surface, role);
++  }
++}
++
++
+ static void
+ render_texture (PhocOutput               *output,
+                 struct wlr_texture       *texture,
+@@ -207,11 +426,13 @@ render_texture (PhocOutput               *output,
+                 const struct wlr_box     *clip_box,
+                 enum wl_output_transform  surface_transform,
+                 float                     alpha,
++                const pixman_region32_t  *opaque,
+                 PhocRenderContext        *ctx)
+ {
+   pixman_region32_t damage;
+   struct wlr_box proj_box = *dst_box;
+   enum wl_output_transform transform;
++  struct wlr_render_texture_options opts;
+ 
+   if (alpha == 0.0)
+     return;
+@@ -222,15 +443,45 @@ render_texture (PhocOutput               *output,
+   transform = wlr_output_transform_compose (wlr_output_transform_invert (surface_transform),
+                                             output->wlr_output->transform);
+ 
+-  wlr_render_pass_add_texture (ctx->render_pass, &(struct wlr_render_texture_options) {
+-      .texture = texture,
+-      .src_box = *src_box,
+-      .dst_box = proj_box,
+-      .transform = transform,
+-      .alpha = &alpha,
+-      .clip = &damage,
+-      .filter_mode = phoc_output_get_texture_filter_mode (ctx->output),
+-    });
++  opts = (struct wlr_render_texture_options) {
++    .texture = texture,
++    .src_box = *src_box,
++    .dst_box = proj_box,
++    .transform = transform,
++    .alpha = &alpha,
++    .clip = &damage,
++    .filter_mode = phoc_output_get_texture_filter_mode (ctx->output),
++  };
++
++  if (opaque != NULL && alpha == 1.0 && !pixman_region32_empty ((pixman_region32_t *) opaque)) {
++    pixman_region32_t opaque_damage, blend_damage;
++
++    pixman_region32_init (&opaque_damage);
++    pixman_region32_intersect (&opaque_damage, &damage, opaque);
++
++    if (!pixman_region32_empty (&opaque_damage)) {
++      pixman_region32_init (&blend_damage);
++      pixman_region32_subtract (&blend_damage, &damage, &opaque_damage);
++
++      opts.clip = &opaque_damage;
++      opts.blend_mode = WLR_RENDER_BLEND_MODE_NONE;
++      wlr_render_pass_add_texture (ctx->render_pass, &opts);
++
++      if (!pixman_region32_empty (&blend_damage)) {
++        opts.clip = &blend_damage;
++        opts.blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED;
++        wlr_render_pass_add_texture (ctx->render_pass, &opts);
++      }
++
++      pixman_region32_fini (&blend_damage);
++      pixman_region32_fini (&opaque_damage);
++      goto buffer_damage_finish;
++    }
++
++    pixman_region32_fini (&opaque_damage);
++  }
++
++  wlr_render_pass_add_texture (ctx->render_pass, &opts);
+ 
+  buffer_damage_finish:
+   pixman_region32_fini (&damage);
+@@ -271,6 +522,29 @@ render_surface_iterator (PhocOutput         *output,
+   if (alpha_modifier_state)
+     alpha *= (float)alpha_modifier_state->multiplier;
+ 
++  /* Parte opaca declarada por el cliente: se dibuja sin mezcla (misma imagen). */
++  pixman_region32_t opaque;
++  gboolean use_opaque = (alpha == 1.0 && !phoc_opaque_disabled ());
++
++  if (use_opaque) {
++    /* 1 texel == 1 pixel exacto: nada se filtra, no hace falta soltar el borde. */
++    gboolean pixel_exact = (scale == 1.0f &&
++                            wlr_output->scale == 1.0f &&
++                            surface->current.transform == WL_OUTPUT_TRANSFORM_NORMAL &&
++                            wlr_output->transform == WL_OUTPUT_TRANSFORM_NORMAL &&
++                            src_box.x == 0.0 && src_box.y == 0.0 &&
++                            src_box.width == (double) surface->current.width &&
++                            src_box.height == (double) surface->current.height);
++
++    phoc_opaque_region_for_output (output, surface, box, scale, !pixel_exact, &opaque);
++  } else {
++    pixman_region32_init (&opaque);
++  }
++
++  /* el censo incluye tambien lo que tiene alfa<1 o el parche apagado */
++  if (G_UNLIKELY (phoc_opaque_debug () > 0))
++    phoc_opaque_report (surface, box, &opaque, alpha, scale, use_opaque);
++
+   render_texture (output,
+                   texture,
+                   &src_box,
+@@ -278,8 +552,11 @@ render_surface_iterator (PhocOutput         *output,
+                   &clip_box,
+                   surface->current.transform,
+                   alpha,
++                  use_opaque ? &opaque : NULL,
+                   ctx);
+ 
++  pixman_region32_fini (&opaque);
++
+   wlr_presentation_surface_scanned_out_on_output (surface, wlr_output);
+ }
+ 
+@@ -389,6 +666,7 @@ render_thumbnail_surface_iterator (struct wlr_surface *surface, int sx, int sy,
+   phoc_utils_scale_box (&clip_box, wlr_output->scale);
+   phoc_output_transform_box (data->output, &clip_box);
+ 
++  /* Las miniaturas van siempre escaladas: se dejan como estaban (con mezcla). */
+   render_texture (data->output,
+                   texture,
+                   &src_box,
+@@ -396,6 +674,7 @@ render_thumbnail_surface_iterator (struct wlr_surface *surface, int sx, int sy,
+                   &clip_box,
+                   surface->current.transform,
+                   alpha,
++                  NULL,
+                   ctx);
+ }
+ 

@@ -1,0 +1,8 @@
+#!/sbin/openrc-run
+description="GPU a 680 MHz con la pantalla encendida (la suelta apagada o sobre 75 C)"
+supervisor=supervise-daemon
+command=/usr/local/bin/t220-gpu-rapida
+respawn_delay=3
+respawn_max=5
+depend() { need localmount; }
+stop_post() { echo 0 > /proc/gpufreq/gpufreq_opp_freq 2>/dev/null; return 0; }

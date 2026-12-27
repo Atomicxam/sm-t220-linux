@@ -1,0 +1,22 @@
+#!/bin/sh
+# Benchmark 3D de la T220: OpenGL ES (glmark2, via Zink) y Vulkan nativo (vkmark), ventana 800x600
+export VK_DRIVER_FILES=/opt/t220-gpu/icd.json PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1 PVR_T220_ENABLE_RENDER=1
+R=/tmp/benchmark-3d-$(id -u).txt
+# Sin terminal encima: se ven las figuras; la consola se abre al final con el resultado
+if [ "$1" = --ver ]; then cat "$R"; printf 'Enter para cerrar '; read -r _; exit; fi
+exec 9>"$R.lock"; flock -n 9 || exit 0
+G=$(mktemp) V=$(mktemp); trap 'rm -f "$G" "$V"' EXIT
+glmark2-es2-wayland -s 800x600 -b build:duration=8 -b texture:duration=8 -b shading:duration=8 -b bump:duration=8 -b desktop:duration=8 >"$G" 2>&1
+vkmark --winsys wayland --size 800x600 -b vertex:duration=8 -b texture:duration=8 -b shading:duration=8 -b desktop:duration=8 -b cube:duration=8 >"$V" 2>&1
+{
+for x in "OpenGL ES:$G" "Vulkan:$V"; do
+  echo "== ${x%%:*} (cuadros/s)"
+  grep -E 'GL_RENDERER|Device Name' "${x#*:}" | sed 's/^ *//'
+  sed -n 's/^\[\([a-z0-9-]*\)\].*FPS: *\([0-9]*\).*/   \1: \2/p' "${x#*:}"
+  grep -E 'Score' "${x#*:}" | sed 's/^ */   /' || { echo "   FALLO:"; tail -3 "${x#*:}"; }
+  echo
+done
+echo "Los puntajes de OpenGL y Vulkan no son comparables uno a uno."
+} >"$R"
+exec 9>&-
+exec kgx -- /usr/local/bin/t220-benchmark --ver

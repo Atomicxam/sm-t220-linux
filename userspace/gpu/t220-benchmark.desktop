@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Benchmark 3D
+Comment=OpenGL ES y Vulkan
+Exec=/usr/local/bin/t220-benchmark
+Icon=applications-games
+Terminal=false
+Categories=Utility;
