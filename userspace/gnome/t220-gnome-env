@@ -1,11 +1,11 @@
-# Redibujo por partes: activo desde el driver m9 (HOM proyectos/t220-estable/FLUIDEZ-MIPMAPS.md). Volver al rodeo: touch /mnt/gnome/etc/t220-redibuja-todo
+# Redibujo por partes: activo desde el driver m9. Volver al rodeo: touch /mnt/gnome/etc/t220-redibuja-todo
 [ -e $C/etc/t220-redibuja-todo ] && export CLUTTER_PAINT=disable-clipped-redraws
-# Molestias 25-dic (HOM proyectos/t220-estable/GNOME-MOLESTIAS.md). Apagar uno: touch /mnt/gnome/etc/t220-sin-<nombre>
+# Molestias 25-dic. Apagar uno: touch /mnt/gnome/etc/t220-sin-<nombre>
 # tactil: himax deja de contar como raton (cursor, modo tactil, rotacion)
 [ -f $C/opt/gnome-t220/tactil/t220-tactil.so ] && [ ! -e $C/etc/t220-sin-tactil ] && P=/opt/gnome-t220/tactil/t220-tactil.so:$P
 # teclado: solo se abre con un toque junto al campo
 [ -f $C/opt/gnome-t220/ov/ui/keyboard.js ] && [ ! -e $C/etc/t220-sin-teclado ] && export G_RESOURCE_OVERLAYS="$G_RESOURCE_OVERLAYS:/org/gnome/shell/ui/keyboard.js=/opt/gnome-t220/ov/ui/keyboard.js"
-# panel de ajustes: sin la sombra que se cortaba en punta en las esquinas (VALIDACION-NATIVA.md). Apagar: touch t220-sin-panel
+# panel de ajustes: sin la sombra que se cortaba en punta en las esquinas. Apagar: touch t220-sin-panel
 [ -f $C/opt/gnome-t220/ov/ui/quickSettings.js ] && [ ! -e $C/etc/t220-sin-panel ] && export G_RESOURCE_OVERLAYS="$G_RESOURCE_OVERLAYS:/org/gnome/shell/ui/quickSettings.js=/opt/gnome-t220/ov/ui/quickSettings.js"
 # apps GTK4 con la GPU (Vulkan), 26-dic. Volver al procesador: touch /mnt/gnome/etc/t220-gtk-cairo y reingresar
 [ -e $C/etc/t220-gtk-cairo ] || export GSK_RENDERER=vulkan

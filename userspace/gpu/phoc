@@ -28,7 +28,7 @@ case "$MODO" in gpu|gpu-prueba)
 	export MESA_LOADER_DRIVER_OVERRIDE=zink GALLIUM_DRIVER=zink
 	unset LIBGL_ALWAYS_SOFTWARE
 	LIB=$G/libt220gpu.so
-	# vallas (Corvis, 25-dic): "siempre" = el escritorio no espera a la GPU; cualquier otro valor = shim anterior
+	# vallas: "siempre" = el escritorio no espera a la GPU; cualquier otro valor = shim anterior
 	[ "$(cat /var/lib/t220-gpu/vallas 2>/dev/null)" = siempre ] && [ -r "$G/libt220gpu-vallas.so" ] && { LIB=$G/libt220gpu-vallas.so; export T220_GPU_MODE=fence; }
 	export LD_PRELOAD="$LIB:$LD_PRELOAD"
 	[ "$MODO" = gpu ] && ( sleep 35; kill -0 $$ 2>/dev/null && pgrep -u "$(id -u)" -x phosh >/dev/null && echo gpu > "$M" ) >/dev/null 2>&1 &
