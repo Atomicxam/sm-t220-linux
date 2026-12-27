@@ -1,0 +1,38 @@
+--- a/js/ui/quickSettings.js
++++ b/js/ui/quickSettings.js
+@@ -733,6 +733,22 @@
+ 
+         this.connect('menu-closed', () => this.actor.hide());
+ 
++        // T220: la caja ocupa toda la pantalla; un toque fuera de lo visible debe cerrar el panel
++        this._boxPointer.connect('captured-event', (_actor, event) => {
++            if (event.type() !== Clutter.EventType.TOUCH_BEGIN &&
++                event.type() !== Clutter.EventType.BUTTON_PRESS)
++                return Clutter.EVENT_PROPAGATE;
++            if (!this.isOpen || !this.modal ||
++                global.stage.get_event_actor(event) !== this._boxPointer)
++                return Clutter.EVENT_PROPAGATE;
++            const [ok, x, y] = this.box.transform_stage_point(...event.get_coords());
++            if (ok && (x < 0 || y < 0 || x > this.box.width || y > this.box.height)) {
++                this.close(PopupAnimation.FULL);
++                return Clutter.EVENT_STOP;
++            }
++            return Clutter.EVENT_PROPAGATE;
++        });
++
+         this._dimEffect = new Clutter.BrightnessContrastEffect({
+             enabled: false,
+         });
+@@ -740,7 +756,11 @@
+         this.box.add_style_class_name('quick-settings');
+         this.box.x_align = Clutter.ActorAlign.END;
+         this.box.y_align = Clutter.ActorAlign.START;
+-        this.box.clip_to_allocation = true;
++        // T220: el recorte deja margen para la sombra del CSS (0 4px 10px); con
++        // clip_to_allocation se cortaba recta y asomaba en punta en las esquinas
++        this.box.connect('notify::allocation', () => {
++            this.box.set_clip(-16, -12, this.box.width + 32, this.box.height + 32);
++        });
+ 
+         this._innerBox = new St.BoxLayout({
+             style_class: 'inner-box',

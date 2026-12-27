@@ -1,0 +1,254 @@
+diff --git i/src/gbm/backends/dri/gbm_dri.c w/src/gbm/backends/dri/gbm_dri.c
+index 205ea0b..19f1faf 100644
+--- i/src/gbm/backends/dri/gbm_dri.c
++++ w/src/gbm/backends/dri/gbm_dri.c
+@@ -32,6 +32,7 @@
+ #include <stdbool.h>
+ #include <string.h>
+ #include <errno.h>
++#include <fcntl.h>
+ #include <limits.h>
+ #include <assert.h>
+ #include <sys/types.h>
+@@ -458,6 +459,10 @@ gbm_dri_bo_get_fd(struct gbm_bo *_bo)
+    if (bo->image == NULL)
+       return -1;
+ 
++   if (bo->t220_scanout)
++      return drmPrimeHandleToFD(_bo->gbm->v0.fd, bo->handle,
++                                DRM_CLOEXEC | DRM_RDWR, &fd) ? -1 : fd;
++
+    if (!dri2_query_image(bo->image, __DRI_IMAGE_ATTRIB_FD, &fd))
+       return -1;
+ 
+@@ -487,6 +492,9 @@ gbm_dri_bo_get_planes(struct gbm_bo *_bo)
+    struct gbm_dri_device *dri = gbm_dri_device(_bo->gbm);
+    struct gbm_dri_bo *bo = gbm_dri_bo(_bo);
+ 
++   if (bo->t220_scanout)
++      return 1;
++
+    return get_number_planes(dri, bo->image);
+ }
+ 
+@@ -498,6 +506,15 @@ gbm_dri_bo_get_handle_for_plane(struct gbm_bo *_bo, int plane)
+    union gbm_bo_handle ret;
+    ret.s32 = -1;
+ 
++   if (bo->t220_scanout) {
++      if (plane == 0) {
++         ret.u64 = 0;
++         ret.u32 = bo->handle;
++      } else
++         errno = EINVAL;
++      return ret;
++   }
++
+    if (plane >= get_number_planes(dri, bo->image)) {
+       errno = EINVAL;
+       return ret;
+@@ -529,6 +546,13 @@ gbm_dri_bo_get_plane_fd(struct gbm_bo *_bo, int plane)
+    struct gbm_dri_bo *bo = gbm_dri_bo(_bo);
+    int fd = -1;
+ 
++   if (bo->t220_scanout) {
++      if (plane == 0)
++         return gbm_dri_bo_get_fd(_bo);
++      errno = EINVAL;
++      return -1;
++   }
++
+    if (!dri->has_dmabuf_import) {
+       /* Preserve legacy behavior if plane is 0 */
+       if (plane == 0)
+@@ -569,6 +593,13 @@ gbm_dri_bo_get_stride(struct gbm_bo *_bo, int plane)
+    struct dri_image *image;
+    int stride = 0;
+ 
++   if (bo->t220_scanout) {
++      if (plane == 0)
++         return _bo->v0.stride;
++      errno = EINVAL;
++      return 0;
++   }
++
+    if (!dri->has_dmabuf_import) {
+       /* Preserve legacy behavior if plane is 0 */
+       if (plane == 0)
+@@ -607,6 +638,9 @@ gbm_dri_bo_get_offset(struct gbm_bo *_bo, int plane)
+    struct gbm_dri_bo *bo = gbm_dri_bo(_bo);
+    int offset = 0;
+ 
++   if (bo->t220_scanout)
++      return 0;
++
+    if (plane >= get_number_planes(dri, bo->image))
+       return 0;
+ 
+@@ -634,7 +668,7 @@ gbm_dri_bo_get_modifier(struct gbm_bo *_bo)
+    struct gbm_dri_bo *bo = gbm_dri_bo(_bo);
+ 
+    /* Dumb buffers have no modifiers */
+-   if (!bo->image)
++   if (!bo->image || bo->t220_scanout)
+       return DRM_FORMAT_MOD_LINEAR;
+ 
+    uint64_t ret = 0;
+@@ -663,6 +697,11 @@ gbm_dri_bo_destroy(struct gbm_bo *_bo)
+ 
+    if (bo->image != NULL) {
+       dri2_destroy_image(bo->image);
++      if (bo->t220_scanout) {
++         memset(&arg, 0, sizeof(arg));
++         arg.handle = bo->handle;
++         drmIoctl(dri->base.v0.fd, DRM_IOCTL_MODE_DESTROY_DUMB, &arg);
++      }
+    } else {
+       gbm_dri_bo_unmap_dumb(bo);
+       memset(&arg, 0, sizeof(arg));
+@@ -891,6 +930,102 @@ free_bo:
+    return NULL;
+ }
+ 
++/* SM-T220: la pantalla (t220-simpledrm) y la GPU (pvrsrvkm) son dispositivos
++ * separados. La pantalla solo sabe mostrar sus propios buffers, asi que la
++ * memoria se pide a la pantalla (dumb) y la GPU la importa por dma-buf.
++ * bo->t220_scanout marca esos bo: image != NULL, map == NULL y handle propio.
++ */
++static bool
++t220_is_display(int fd)
++{
++   drmVersionPtr v = drmGetVersion(fd);
++   bool r = v && v->name && !strcmp(v->name, "t220-simpledrm");
++   if (v)
++      drmFreeVersion(v);
++   return r;
++}
++
++static struct gbm_bo *
++t220_bo_create(struct gbm_device *gbm, uint32_t width, uint32_t height,
++               uint32_t format, const uint64_t *modifiers, unsigned count)
++{
++   struct gbm_dri_device *dri = gbm_dri_device(gbm);
++   struct drm_mode_create_dumb create = {0};
++   struct drm_mode_destroy_dumb destroy = {0};
++   struct gbm_dri_bo *bo;
++   int fd = -1, stride, offset = 0, err;
++   unsigned error = 0;
++
++   if (count) {
++      bool ok = false;
++      for (unsigned i = 0; i < count; i++)
++         ok |= modifiers[i] == DRM_FORMAT_MOD_LINEAR ||
++               modifiers[i] == DRM_FORMAT_MOD_INVALID;
++      if (!ok) {
++         errno = EINVAL;
++         return NULL;
++      }
++   }
++
++   bo = calloc(1, sizeof *bo);
++   if (!bo)
++      return NULL;
++
++   create.width = width;
++   create.height = height;
++   create.bpp = 32;
++   if (drmIoctl(dri->base.v0.fd, DRM_IOCTL_MODE_CREATE_DUMB, &create)) {
++      err = errno;
++      goto free_bo;
++   }
++   if (drmPrimeHandleToFD(dri->base.v0.fd, create.handle,
++                          DRM_CLOEXEC | DRM_RDWR, &fd)) {
++      err = errno;
++      goto destroy_dumb;
++   }
++
++   stride = create.pitch;
++   bo->image = dri2_from_dma_bufs(dri->screen, width, height, format,
++                                  DRM_FORMAT_MOD_LINEAR, &fd, 1,
++                                  &stride, &offset, 0, 0, 0, 0,
++                                  0, &error, NULL);
++   if (!bo->image)
++      bo->image = dri2_from_dma_bufs(dri->screen, width, height, format,
++                                     DRM_FORMAT_MOD_INVALID, &fd, 1,
++                                     &stride, &offset, 0, 0, 0, 0,
++                                     0, &error, NULL);
++   close(fd);
++   if (!bo->image) {
++      fprintf(stderr, "t220-gbm: la GPU no importo %ux%u formato 0x%x (error %u)\n",
++              width, height, format, error);
++      err = EINVAL;
++      goto destroy_dumb;
++   }
++
++   bo->base.gbm = gbm;
++   bo->base.v0.width = width;
++   bo->base.v0.height = height;
++   bo->base.v0.format = format;
++   bo->base.v0.stride = create.pitch;
++   bo->base.v0.handle.u64 = 0;
++   bo->base.v0.handle.u32 = create.handle;
++   bo->handle = create.handle;
++   bo->size = create.size;
++   bo->t220_scanout = true;
++   if (debug_get_bool_option("T220_GBM_DEBUG", false))
++      fprintf(stderr, "t220-gbm: bo %ux%u formato 0x%x paso %u handle %u\n",
++              width, height, format, create.pitch, create.handle);
++   return &bo->base;
++
++destroy_dumb:
++   destroy.handle = create.handle;
++   drmIoctl(dri->base.v0.fd, DRM_IOCTL_MODE_DESTROY_DUMB, &destroy);
++free_bo:
++   free(bo);
++   errno = err;
++   return NULL;
++}
++
+ static struct gbm_bo *
+ gbm_dri_bo_create(struct gbm_device *gbm,
+                   uint32_t width, uint32_t height,
+@@ -911,6 +1046,12 @@ gbm_dri_bo_create(struct gbm_device *gbm,
+    if (usage & GBM_BO_USE_WRITE || !dri->has_dmabuf_export)
+       return create_dumb(gbm, width, height, format, usage);
+ 
++   if (dri->t220_display && !(usage & GBM_BO_USE_CURSOR) &&
++       (usage & (GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING)) &&
++       (format == GBM_FORMAT_XRGB8888 || format == GBM_FORMAT_ARGB8888 ||
++        format == GBM_FORMAT_XBGR8888 || format == GBM_FORMAT_ABGR8888))
++      return t220_bo_create(gbm, width, height, format, modifiers, count);
++
+    bo = calloc(1, sizeof *bo);
+    if (bo == NULL)
+       return NULL;
+@@ -1203,6 +1344,7 @@ dri_device_create(int fd, uint32_t gbm_backend_version)
+       return NULL;
+ 
+    dri->base.v0.fd = fd;
++   dri->t220_display = t220_is_display(fd);
+    dri->base.v0.backend_version = gbm_backend_version;
+    dri->base.v0.bo_create = gbm_dri_bo_create;
+    dri->base.v0.bo_import = gbm_dri_bo_import;
+diff --git i/src/gbm/backends/dri/gbm_driint.h w/src/gbm/backends/dri/gbm_driint.h
+index 54d7f5e..142cfb5 100644
+--- i/src/gbm/backends/dri/gbm_driint.h
++++ w/src/gbm/backends/dri/gbm_driint.h
+@@ -94,6 +94,8 @@ struct gbm_dri_device {
+ 
+    const struct gbm_dri_visual *visual_table;
+    int num_visuals;
++
++   bool t220_display;
+ };
+ 
+ struct gbm_dri_bo {
+@@ -104,6 +106,8 @@ struct gbm_dri_bo {
+    /* Used for cursors and the swrast front BO */
+    uint32_t handle, size;
+    void *map;
++
++   bool t220_scanout; /* dumb de la pantalla importado por la GPU */
+ };
+ 
+ struct gbm_dri_surface {

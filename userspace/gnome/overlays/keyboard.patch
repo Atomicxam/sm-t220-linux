@@ -1,0 +1,89 @@
+--- a/js/ui/keyboard.js
++++ b/js/ui/keyboard.js
+@@ -1573,6 +1573,12 @@
+ 
+         this._longPressedKeyvals = new Set();
+ 
++        this._t220Tap = null;
++        global.stage.connectObject('captured-event', (_actor, event) => {
++            this._t220TrackTap(event);
++            return Clutter.EVENT_PROPAGATE;
++        }, this);
++
+         this._focusTracker = new FocusTracker();
+         this._focusTracker.connectObject(
+             'window-changed', this._onFocusChanged.bind(this),
+@@ -2363,12 +2369,73 @@
+         else
+             return;
+ 
++        // T220: al pedirlo la app (ON), abrir solo si hubo un toque junto al texto
++        if (state === Clutter.InputPanelState.ON && !this._keyboardVisible &&
++            !this._t220TapAllowsKeyboard()) {
++            // La posicion del cursor puede llegar un poco despues: mirar una vez mas
++            if (!this._t220RetryId) {
++                this._t220RetryId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 300, () => {
++                    this._t220RetryId = 0;
++                    if (!this._keyboardVisible && Main.inputMethod.currentFocus &&
++                        this._t220TapAllowsKeyboard())
++                        this.open();
++                    return GLib.SOURCE_REMOVE;
++                });
++            }
++            return;
++        }
++
+         if (enabled)
+             this.open();
+         else
+             this.close();
+     }
+ 
++    _t220TrackTap(event) {
++        const type = event.type();
++        const begin = type === Clutter.EventType.TOUCH_BEGIN ||
++            type === Clutter.EventType.BUTTON_PRESS;
++        const update = type === Clutter.EventType.TOUCH_UPDATE;
++        const end = type === Clutter.EventType.TOUCH_END ||
++            type === Clutter.EventType.BUTTON_RELEASE;
++        if (!begin && !update && !end)
++            return;
++
++        const [x, y] = event.get_coords();
++        const now = GLib.get_monotonic_time();
++        if (begin) {
++            this._t220Tap = {x, y, time: now, moved: false};
++        } else if (this._t220Tap) {
++            if (Math.hypot(x - this._t220Tap.x, y - this._t220Tap.y) > 30)
++                this._t220Tap.moved = true;
++            if (end)
++                this._t220Tap.time = now;
++        }
++    }
++
++    _t220TapAllowsKeyboard() {
++        try {
++            const tap = this._t220Tap;
++            // Si nunca se vio un toque, comportamiento original
++            if (!tap)
++                return true;
++            if (tap.moved || GLib.get_monotonic_time() - tap.time > 1500000)
++                return false;
++            // En la terminal el cursor puede estar lejos del toque
++            if (Main.inputMethod.content_purpose === Clutter.InputContentPurpose.TERMINAL)
++                return true;
++            const rect = Main.inputMethod._cursorRect;
++            // Sin dato de cursor: original. Un cursor 0x0 en otra parte es un campo oculto: cuenta la distancia
++            if (!rect || (!rect.width && !rect.height && !rect.x && !rect.y))
++                return true;
++            const dist = Math.max(rect.y - tap.y, tap.y - (rect.y + rect.height), 0);
++            return dist <= Main.layoutManager.primaryMonitor.height * 0.07;
++        } catch (e) {
++            logError(e, 'T220 teclado');
++            return true;
++        }
++    }
++
+     _setActiveLevel(activeLevel) {
+         const layers = this._layers;
+         let currentPage = layers[activeLevel];

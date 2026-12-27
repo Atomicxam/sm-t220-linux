@@ -1,0 +1,51 @@
+--- a/js/ui/main.js
++++ b/js/ui/main.js
+@@ -35,6 +35,7 @@
+ import * as WindowAttentionHandler from './windowAttentionHandler.js';
+ import * as Screenshot from './screenshot.js';
+ import * as ScreenShield from './screenShield.js';
++import * as Signals from '../misc/signals.js';
+ import * as SessionMode from './sessionMode.js';
+ import * as ShellDBus from './shellDBus.js';
+ import * as ShellMountOperation from './shellMountOperation.js';
+@@ -69,6 +70,22 @@
+ export let schedulingManager = null;
+ export let messageTray = null;
+ export let screenShield = null;
++
++// t220: sin GDM no hay bloqueo (canLock() es falso) y el resto de GNOME Mobile
++// usa screenShield sin comprobarlo. Este sustituto nunca bloquea.
++class NoLockShield extends Signals.EventEmitter {
++    active = false;
++    locked = false;
++    activationTime = 0;
++    lock() {}
++    activate() {}
++    deactivate() {}
++    showDialog() {}
++    showLater() {}
++    cancelUnlock() {}
++    lockIfWasLocked() {}
++    _becomeModal() { return true; }
++}
+ export let notificationDaemon = null;
+ export let windowAttentionHandler = null;
+ export let ctrlAltTabManager = null;
+@@ -250,6 +267,8 @@
+ 
+     if (LoginManager.canLock())
+         screenShield = new ScreenShield.ScreenShield();
++    else
++        screenShield = new NoLockShield();
+ 
+     inputMethod = new InputMethod.InputMethod();
+     global.stage.context.get_backend().set_input_method(inputMethod);
+@@ -426,7 +445,7 @@
+     const path = `${global.userdatadir}/lock-warning-shown`;
+     const file = Gio.File.new_for_path(path);
+ 
+-    const hasLockScreen = screenShield !== null;
++    const hasLockScreen = screenShield !== null && !(screenShield instanceof NoLockShield);
+     if (hasLockScreen) {
+         try {
+             await file.delete_async(0, null);

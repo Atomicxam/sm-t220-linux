@@ -1,0 +1,3 @@
+#!/bin/sh
+# Copia btrfs con GNOME Mobile (la usa /usr/local/bin/t220-gnome-session; dev, sys, run y proc los pone bwrap)
+mkdir -p /mnt/gnome; mountpoint -q /mnt/gnome || mount -t btrfs -o subvol=/@gnome,compress=zstd $(findmnt -no SOURCE / | cut -d"[" -f1) /mnt/gnome || true

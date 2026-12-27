@@ -1,0 +1,40 @@
+#!/bin/sh
+# GNOME Mobile desde la pantalla de entrada (greetd/phrog). Corre la copia btrfs /mnt/gnome con bwrap, sin root.
+# Modo en /mnt/gnome/etc/t220-gnome-modo: gpu | cpu. Registro: /var/log/t220-sesion/gnome-user.log
+# Prueba invisible: T220_PRUEBA=/tmp/archivo.sh XDG_RUNTIME_DIR=/tmp/xdg-x t220-gnome-session
+C=/mnt/gnome
+[ "$1" = --dentro ] && {
+	# Vigilante: si GNOME Shell no contesta en 60 s, termina la sesion y greetd vuelve a la entrada.
+	n=0
+	if [ -n "$T220_PRUEBA" ]; then sh "$T220_PRUEBA"; exit; fi
+	gnome-session -l --session=gnome --disable-acceleration-check & S=$!
+	while [ $n -lt 60 ] && kill -0 $S 2>/dev/null; do
+		gdbus call --session --timeout 3 -d org.gnome.Shell -o /org/gnome/Shell -m org.freedesktop.DBus.Properties.Get org.gnome.Shell ShellVersion >/dev/null 2>&1 && { echo "$(date) shell arriba a los ${n}s"; n=100; break; }
+		sleep 1; n=$((n+1))
+	done
+	[ $n = 100 ] || { echo "$(date) sin shell: cierro la sesion"; kill $S 2>/dev/null; sleep 3; kill -9 $S 2>/dev/null; exit 1; }
+	wait $S; R=$?; echo "$(date) fin rc=$R"; exit $R
+}
+[ "$(id -u)" != 0 ] || { echo "no como root"; exit 1; }
+[ -z "$T220_PRUEBA" ] && exec >> /var/log/t220-sesion/gnome-user.log 2>&1
+echo "=== $(date) GNOME sesion=$XDG_SESSION_ID vt=$XDG_VTNR runtime=$XDG_RUNTIME_DIR"
+[ -x $C/usr/bin/gnome-shell ] || { echo "copia no montada"; exit 1; }
+M=$(cat $C/etc/t220-gnome-modo 2>/dev/null); G=/opt/t220-gpu
+# La sesion nueva es duena de la pantalla: nada heredado de la pantalla de entrada
+unset WAYLAND_DISPLAY DISPLAY DBUS_SESSION_BUS_ADDRESS WLR_DRM_DEVICES WLR_RENDERER LIBGL_ALWAYS_SOFTWARE GNOME_SESSION_AUTOSTART_DIR LD_PRELOAD
+export HOME=/home/user XDG_CURRENT_DESKTOP=GNOME XDG_SESSION_TYPE=wayland XDG_SESSION_DESKTOP=gnome GSK_RENDERER=cairo GLYCIN_DISABLE_SANDBOX=1
+export G_RESOURCE_OVERLAYS=/org/gnome/shell/ui/main.js=/opt/gnome-t220/ov/ui/main.js
+P=/usr/lib/libnopidfd.so
+if [ "$M" = gpu ]; then
+	export VK_DRIVER_FILES=$G/icd.json PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1 PVR_T220_ENABLE_RENDER=1 MESA_LOADER_DRIVER_OVERRIDE=zink GALLIUM_DRIVER=zink
+	# Los buffers de pantalla se piden a t220-simpledrm y la GPU los importa (gbm/parche.py)
+	export GBM_BACKENDS_PATH=/opt/gnome-t220/gbm
+	P=$G/libt220gpu.so:${T220_PRUEBA:+$G/split.so:}$P
+else export LIBGL_ALWAYS_SOFTWARE=1; fi
+# Variables extra (solo root escribe): /mnt/gnome/etc/t220-gnome-env
+[ -f $C/etc/t220-gnome-env ] && . $C/etc/t220-gnome-env
+# core para diagnosticar la caida del 25-dic (quitar despues)
+ulimit -c unlimited
+exec /usr/local/libexec/bwrap-0.11 --die-with-parent --bind $C / --dev-bind /dev /dev --bind /proc /proc --bind /sys /sys --bind /run /run --bind /tmp /tmp \
+	--ro-bind $G $G --bind /var/log/t220-sesion /var/log/t220-sesion --setenv LD_PRELOAD "$P" --chdir /home/user \
+	dbus-run-session -- /opt/gnome-t220/t220-gnome-session --dentro
