@@ -1,0 +1,37 @@
+--- a/userspace/gpu/guard.sh
++++ b/userspace/gpu/guard.sh
+@@ -1,16 +1,31 @@
+ #!/bin/sh
+ # Vigila la primera entrada con GPU tras el arranque: si en 35 s no hay phosh
+-# dibujando de verdad (no solo vivo), fuerza modo=cpu y mata phoc.real; el
++# dibujando de verdad (no solo vivo), fuerza modo=cpu y mata el phoc de la sesión; el
+ # siguiente ingreso entra por CPU. Pensado para correr una vez por arranque
+ # desde t220-gpu-guard.initd (runlevel default), no a mano.
+ L=/var/log/t220-sesion/sesion-user.log
+ cuenta(){ n=$(grep -c '^===' "$L" 2>/dev/null); echo "${n:-0}"; }
++# phoc corre como phoc.real o phoc-p3 (ver envoltorio). Gana el que sea ancestro del phosh
++# de user; sin parentesco, solo se acepta un candidato si es el único.
++phoc_sesion(){
++	c=$(pgrep -u user -x 'phoc\.real|phoc-p3')
++	for p in $(pgrep -u user -x phosh); do
++		while [ "${p:-0}" -gt 1 ]; do
++			p=$(sed -n 's/^PPid:[[:space:]]*//p' /proc/$p/status 2>/dev/null)
++			for q in $c; do [ "$p" = "$q" ] && { echo "$q"; return; }; done
++		done
++	done
++	set -- $c; [ $# -eq 1 ] && echo "$1"
++}
+ B=$(cuenta); i=0
+ while [ "$(cuenta)" -le "$B" ]; do sleep 1; i=$((i+1)); [ $i -gt 7200 ] && exit; done
+ grep '^===' "$L" | tail -1 | grep -q 'modo=gpu' || { echo "entro en CPU" > /root/guard.res; exit; }
+ ok=0; for i in $(seq 1 35); do sleep 1; pgrep -u user -x phosh >/dev/null && ok=$((ok+1)) || ok=0; [ $ok -ge 14 ] && break; done
+-N=$(grep -n '^===' "$L" | tail -1 | cut -d: -f1); tail -n +$N "$L" > /root/gpu-intento.log; P=$(pgrep -u user -x phoc.real | head -1)
++N=$(grep -n '^===' "$L" | tail -1 | cut -d: -f1); tail -n +$N "$L" > /root/gpu-intento.log; P=$(phoc_sesion)
+ mal=$(grep -c 'failed test' /root/gpu-intento.log)
+ t220-en-sesion timeout 10 grim /tmp/gpu-sesion.png 2>/dev/null; s=$(stat -c %s /tmp/gpu-sesion.png 2>/dev/null)
+-if [ "$ok" -lt 14 ] || [ -z "$P" ] || [ "$mal" -gt 0 ]; then echo cpu > /var/lib/t220-gpu/modo; [ -n "$P" ] && kill "$P"; echo "MAL ok=$ok mal=$mal png=$s" > /root/guard.res
++if [ "$ok" -lt 14 ] || [ -z "$P" ] || [ "$mal" -gt 0 ]; then
++	# Mismo candado que el envoltorio; aunque falle, cpu se escribe igual.
++	{ timeout 5 flock -x 9; echo cpu > /var/lib/t220-gpu/modo; } 9>>/var/lib/t220-gpu/modo
++	[ -n "$P" ] && kill "$P"; echo "MAL ok=$ok mal=$mal png=$s" > /root/guard.res
+ else echo "BIEN ok=$ok png=$s" > /root/guard.res; fi

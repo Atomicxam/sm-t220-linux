@@ -1,0 +1,44 @@
+--- a/userspace/gpu/phoc
++++ b/userspace/gpu/phoc
+@@ -8,6 +8,9 @@
+ # (colgo, phosh murio, se reinicio a la fuerza), el fusible queda en "cpu" para el PROXIMO arranque.
+ # El vigilante externo (t220-gpu-guard, ver instalar.sh) hace la segunda comprobacion, con captura
+ # de pantalla real, por si phosh queda vivo pero sin dibujar.
++# Marca por sesión (experimental, 28-dic): al partir se escribe "cpu <uuid>" (cualquier lector lo toma
++# como cpu) y solo se vuelve a "gpu" si el archivo aún dice exactamente eso. Si el vigilante, otra
++# sesión o una persona escribió entretanto, no se toca. Requiere flock; sin él queda en cpu.
+ # El número de card cambia entre arranques (pvr vs t220): buscarlo por driver.
+ KMS=""
+ for c in /sys/class/drm/card[0-9]; do
+@@ -22,7 +25,9 @@
+ M=/var/lib/t220-gpu/modo; G=/opt/t220-gpu; MODO=cpu
+ [ "$(id -un)" != greetd ] && [ "$(id -u)" != 0 ] && [ -w "$M" ] && [ -r "$G/libt220gpu.so" ] && MODO=$(cat "$M")
+ case "$MODO" in gpu|gpu-prueba)
+-	echo cpu > "$M"; sync
++	T=$(cat /proc/sys/kernel/random/uuid 2>/dev/null)
++	# Con candado para no cruzarse con una confirmación; si no se logra, igual se escribe cpu.
++	{ timeout 5 flock -x 9; echo "cpu $T" > "$M"; } 9>>"$M"; sync
+ 	export WLR_RENDERER=gles2 WLR_RENDER_DRM_DEVICE=/dev/dri/renderD128 GSK_RENDERER=$(cat /etc/t220-gsk 2>/dev/null || echo cairo)
+ 	export VK_DRIVER_FILES=$G/icd.json PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1 PVR_T220_ENABLE_RENDER=1
+ 	export MESA_LOADER_DRIVER_OVERRIDE=zink GALLIUM_DRIVER=zink
+@@ -31,7 +36,19 @@
+ 	# vallas: "siempre" = el escritorio no espera a la GPU; cualquier otro valor = shim anterior
+ 	[ "$(cat /var/lib/t220-gpu/vallas 2>/dev/null)" = siempre ] && [ -r "$G/libt220gpu-vallas.so" ] && { LIB=$G/libt220gpu-vallas.so; export T220_GPU_MODE=fence; }
+ 	export LD_PRELOAD="$LIB:$LD_PRELOAD"
+-	[ "$MODO" = gpu ] && ( sleep 35; kill -0 $$ 2>/dev/null && pgrep -u "$(id -u)" -x phosh >/dev/null && echo gpu > "$M" ) >/dev/null 2>&1 &
++	# A los 35 s: un phosh descendiente de ESTE phoc ($$ sobrevive al exec) y la marca intacta.
++	confirmar(){
++		sleep 35; kill -0 $$ 2>/dev/null || return
++		for p in $(pgrep -u "$(id -u)" -x phosh); do
++			while [ "${p:-0}" -gt 1 ]; do
++				p=$(sed -n 's/^PPid:[[:space:]]*//p' /proc/$p/status 2>/dev/null)
++				[ "$p" = "$$" ] || continue
++				{ timeout 5 flock -x 9 && [ "$(cat "$M")" = "cpu $T" ] && echo gpu > "$M"; } 9>>"$M"
++				return
++			done
++		done
++	}
++	[ "$MODO" = gpu ] && [ -n "$T" ] && ( confirmar ) >/dev/null 2>&1 &
+ 	;;
+ *)
+ 	MODO=cpu
